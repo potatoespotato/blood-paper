@@ -1,0 +1,303 @@
+/// Lays out minified JavaScript. This is a reader of tokens, not a parser: what a brace or a slash means is told from
+/// the token before it.
+namespace paper
+
+/// What the last token was, comments aside.
+@derive(Copy, std.Eq)
+priv enum Js {
+    Start,
+    /// `{`
+    Open,
+    /// `(`, `[`, `${`
+    Enter,
+    Semi,
+    Colon,
+    /// The colon of `case x:`, `default:` or a label, and `)` of `if (…)` and `for (…)`: a statement follows.
+    Lead,
+    /// Also a comma.
+    Operator,
+    Arrow,
+    Dot,
+    /// `if`, `while`, `with`
+    Test,
+    For,
+    Do,
+    Else,
+    Default,
+    /// A word that wants a value after it, like `return`.
+    Wants,
+    /// Any other word, and numbers.
+    Word,
+    /// A string, a regex, `)`, `]`, `++`, or `}` of an object.
+    Value,
+    /// `}` of a block, and of a block after `do`.
+    End,
+    EndDo,
+}
+
+@derive(Copy, std.Eq)
+priv enum Pair { Block, DoBlock, Object, Round, Test, For, Hole }
+
+/// An open bracket. `flat` is for the head of a `for`, where lines do not break.
+@derive(Copy)
+priv struct Inside { pair: Pair, flat: bool }
+
+priv fn Pair.braces(p: Pair) -> bool { p is .Block | .DoBlock | .Object }
+
+priv fn Pair.holds_statements(p: Pair) -> bool { p is .Block | .DoBlock }
+
+priv fn in_word(c: u8) -> bool { is_word(c) || c == '$' || c == '#' || c == '@' || c == '\\' }
+
+priv fn js_word(word: str, last: Js) -> Js {
+    // `a.return` is a name.
+    if last == .Dot { return .Word }
+    match word {
+        "if" | "while" | "with" => .Test,
+        "for" => .For,
+        "await" => if last == .For { .For } else { .Wants },
+        "do" => .Do,
+        "else" => .Else,
+        "default" => .Default,
+        "return" | "typeof" | "case" | "in" | "delete" | "void" | "new" | "throw" | "yield" | "instanceof" => .Wants,
+        // What follows these in braces is a list of names, not a block.
+        "const" | "let" | "var" | "import" | "export" => .Wants,
+        _ => .Word,
+    }
+}
+
+/// Whether a `/` after this token starts a regex. After a value it divides.
+priv fn Js.before_regex(last: Js) -> bool { !(last is .Word | .Value | .Dot) }
+
+/// One past the string that starts at `from`. A string without its closing quote ends with its line.
+priv fn js_string_end(s: [u8], from: u64) -> u64 {
+    let n = s.len()
+    let i = from + 1
+    while i < n {
+        if s[i] == s[from] { return i + 1 }
+        if s[i] == '\n' { return i }
+        if s[i] == '\\' {
+            // A backslash carries the string over to the next line.
+            i += if i + 2 < n && s[i + 1] == '\r' && s[i + 2] == '\n' { 3 } else { 2 }
+        } else {
+            i += 1
+        }
+    }
+    n
+}
+
+/// One past the regex that starts at `from` with its flags, or `from` when its line has no end for it.
+priv fn regex_end(s: [u8], from: u64) -> u64 {
+    let n = s.len()
+    let i = from + 1
+    let class = false
+    while i < n && s[i] != '\n' {
+        match s[i] {
+            '\\' => i += 1,
+            '[' => class = true,
+            ']' => class = false,
+            '/' if !class => {
+                i += 1
+                while i < n && is_word(s[i]) { i += 1 }
+                return i
+            },
+            _ => (),
+        }
+        i += 1
+    }
+    from
+}
+
+/// Reads the text of a template from `from` on: one past its closing quote or its next `${`, and whether it was `${`.
+priv fn template_end(s: [u8], from: u64) -> (u64, bool) {
+    let n = s.len()
+    let i = from
+    while i < n {
+        if s[i] == '`' { return (i + 1, false) }
+        if s[i] == '$' && i + 1 < n && s[i + 1] == '{' { return (i + 2, true) }
+        i += if s[i] == '\\' { 2 } else { 1 }
+    }
+    (n, false)
+}
+
+/// Where the line comment at `from` ends, before its line ending.
+priv fn line_comment_end(s: [u8], from: u64) -> u64 {
+    let end = std.bytes.find_byte(s, from, s.len(), '\n')
+    if s[end - 1] == '\r' { end - 1 } else { end }
+}
+
+priv fn block_comment_end(s: [u8], from: u64) -> u64 {
+    let n = s.len()
+    let i = from + 2
+    while i < n {
+        i = std.bytes.find_byte(s, i, n, '*')
+        if i + 1 < n && s[i + 1] == '/' { return i + 2 }
+        i += 1
+    }
+    n
+}
+
+/// What a `{` after `last` opens.
+priv fn brace_pair(last: Js, around: Pair) -> Pair {
+    match last {
+        .Do => .DoBlock,
+        .Open => if around == .Object { .Object } else { .Block },
+        .Enter | .Colon | .Operator | .Dot | .Default | .Wants => .Object,
+        _ => .Block,
+    }
+}
+
+/// Whether what starts with `c` goes on with the statement whose block has just closed.
+priv fn continues_block(c: u8, word: str, after_do: bool) -> bool {
+    match c {
+        ')' | ']' | ',' | ';' | '.' | '(' | ':' | '?' | '=' | '<' | '>' | '&' | '|' | '^' | '%' | '`' => true,
+        _ => word == "else" || word == "catch" || word == "finally" || (after_do && word == "while"),
+    }
+}
+
+/// `text` with a line per statement and per brace, in one pass. Only blanks between tokens change, so broken code comes
+/// out as broken as it was. None when the result is larger than `limit` bytes.
+pub fn lay_out_js(text: str, limit: u64) -> Option<str> {
+    let s = std.bytes.of_str(text)
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(std.num.min(n + n / 2, limit))
+    let open: Vec<Inside> = []
+    let depth: u64 = 0
+    let last: Js = .Start
+    let gap: Gap = .No
+    // The token before was a line comment: the next one cannot stay on its line.
+    let commented = false
+    // How many brackets were open at a `case` that waits for its colon, plus one.
+    let case_at: u64 = 0
+    // The last word began a statement, so a colon makes it a label.
+    let may_label = false
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if is_blank(c) {
+            if c == '\n' { gap = .Line } else if gap == .No { gap = .Space }
+            i += 1
+            continue
+        }
+        let next = if i + 1 < n { s[i + 1] } else { 0 }
+        // Brackets that a brace closes over are a mistake in the code.
+        if c == '}' {
+            while open.len() > 0 && open[open.len() - 1].pair is .Round | .Test | .For { open.truncate(open.len() - 1) }
+        }
+        let top = if open.len() > 0 { open[open.len() - 1] } else { Inside { pair: .Block, flat: false } }
+        let closes = c == '}' && open.len() > 0 && top.pair != .Hole && !top.flat
+        let comment = (c == '/' && (next == '/' || next == '*')) || (i == 0 && c == '#' && next == '!')
+
+        let end = i + 1
+        let word: view str = ""
+        if !comment && in_word(c) {
+            let number = is_digit(c)
+            while end < n && (in_word(s[end]) || (number && s[end] == '.')) { end += 1 }
+            word = text[i..end]
+        }
+
+        // The line break or the space before the token.
+        let breaks = commented || (gap == .Line && !top.flat)
+        if !breaks && !comment {
+            breaks = closes || match last {
+                .Open => !top.flat,
+                .Semi => !(top.pair is .Round | .Test | .For) && !top.flat,
+                .End | .EndDo => !top.flat && !continues_block(c, word, last == .EndDo),
+                _ => false,
+            }
+        }
+        if c == '}' && last == .Open && !commented { breaks = false; gap = .No }
+        if closes && depth > 0 { depth -= 1 }
+        if last == .Start && out.len() == 0 {
+            // Nothing to part from.
+        } else if breaks {
+            if !new_line(mut out, depth, limit) { return .None }
+        } else if gap != .No {
+            out.push_byte(' ')
+        }
+        gap = .No
+        commented = false
+
+        // The token itself.
+        if comment {
+            commented = next != '*'
+            end = if commented { line_comment_end(s, i) } else { block_comment_end(s, i) }
+        } else if word.len() > 0 {
+            may_label = top.pair.holds_statements() && last is .Start | .Semi | .Open | .End | .EndDo | .Lead | .Else | .Do
+            if word == "case" && last != .Dot && top.pair.holds_statements() { case_at = open.len() + 1 }
+            last = js_word(word, last)
+        } else {
+            match c {
+                '{' => {
+                    let pair = brace_pair(last, top.pair)
+                    let flat = top.flat && pair == .Object
+                    open.push(Inside { pair, flat })
+                    if !flat { depth += 1 }
+                    last = .Open
+                },
+                '}' => {
+                    if open.len() > 0 { open.truncate(open.len() - 1) }
+                    last = match top.pair {
+                        .Block => .End,
+                        .DoBlock => .EndDo,
+                        _ => .Value,
+                    }
+                    if top.pair == .Hole {
+                        let part = template_end(s, end)
+                        end = part.0
+                        if part.1 {
+                            open.push(top)
+                            last = .Enter
+                        }
+                    }
+                },
+                '(' | '[' => {
+                    let pair: Pair = if c == '(' && last == .For { .For } else if c == '(' && last == .Test { .Test } else { .Round }
+                    open.push(Inside { pair, flat: top.flat || pair == .For })
+                    last = .Enter
+                },
+                ')' | ']' => {
+                    last = if top.pair is .Test | .For { .Lead } else { .Value }
+                    if open.len() > 0 && top.pair is .Round | .Test | .For { open.truncate(open.len() - 1) }
+                },
+                ';' => last = .Semi,
+                ':' => {
+                    let leads = case_at == open.len() + 1 || (top.pair.holds_statements() && (last == .Default || (last == .Word && may_label)))
+                    if leads { case_at = 0 }
+                    last = if leads { .Lead } else { .Colon }
+                },
+                '"' | '\'' => { end = js_string_end(s, i); last = .Value },
+                '`' => {
+                    let part = template_end(s, end)
+                    end = part.0
+                    last = .Value
+                    if part.1 {
+                        open.push(Inside { pair: .Hole, flat: top.flat })
+                        last = .Enter
+                    }
+                },
+                '/' => {
+                    let regex = if last.before_regex() { regex_end(s, i) } else { i }
+                    if regex > i { end = regex; last = .Value } else { last = .Operator }
+                },
+                '.' => {
+                    let spread = next == '.' && i + 2 < n && s[i + 2] == '.'
+                    if spread { end = i + 3 }
+                    last = if spread { .Operator } else { .Dot }
+                },
+                '=' if next == '>' => { end = i + 2; last = .Arrow },
+                '+' | '-' if next == c => {
+                    end = i + 2
+                    // `a++` is a value, `++` before a name is not.
+                    if !(last is .Word | .Value) { last = .Operator }
+                },
+                _ => last = .Operator,
+            }
+        }
+        // A broken token may have skipped past the end.
+        end = std.num.min(end, n)
+        if out.len() + (end - i) > limit { return .None }
+        out.push_bytes(s[i..end])
+        i = end
+    }
+    .Some(out.to_str() ?? return .None)
+}

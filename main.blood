@@ -15,10 +15,10 @@ const CSP: str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsaf
 struct Problem { error: str }
 
 @derive(std.Json)
-struct Files { root: str, files: Vec<str>, start: str }
+struct Files { root: str, files: Vec<str> }
 
 @derive(std.Json)
-struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64 }
+struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64, pretty: bool, pretty_error: str }
 
 @derive(std.Json)
 struct Page { rev: str, from: u64, rows: Vec<str>, nums: Vec<u64>, cont: bool }
@@ -32,7 +32,8 @@ struct LangInfo { id: str, files: str }
 @derive(std.Json)
 struct Langs { langs: Vec<LangInfo> }
 
-priv struct State { docs: Vec<Doc>, files: Vec<str>, fonts: Vec<Family> }
+/// `files` are those of `root`, for searches.
+priv struct State { docs: Vec<Doc>, root: str, files: Vec<str>, fonts: Vec<Family> }
 
 pub fn refuse(status: u16, why: str) -> http.Response {
     http.Response.json(status, Problem { error: why.clone() })
@@ -56,10 +57,26 @@ priv fn param(req: http.Request, name: str) -> str {
 
 priv fn number(req: http.Request, name: str) -> u64 { std.num.parse_u64(param(req, name)) ?? 0 }
 
+/// Whether the text is wanted as it is in the file, not laid out.
+priv fn as_source(req: http.Request) -> bool { param(req, "source") == "1" }
+
+priv fn query_of(req: http.Request) -> Query {
+    Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1", source: as_source(req) }
+}
+
+/// The folder a request is about, without links; empty when there is none.
+priv fn root_of(req: http.Request) -> str needs { std.sys.Fs } { open_root(param(req, "root")) }
+
+priv fn open_root(path: str) -> str needs { std.sys.Fs } {
+    if !path.starts_with("/") { return "" }
+    let full = std.sys.Fs.resolve(path) ?? ""
+    if is_dir(full) { full } else { "" }
+}
+
 /// Only this machine's own names are served: a web page that points its domain at 127.0.0.1 is refused.
 pub fn local_host(host: str) -> bool {
     let name = host[0..host.find(":") ?? host.len()]
-    name == "127.0.0.1" || name == "localhost"
+    name == "127.0.0.1" || name == "localhost" || name == "paper.localhost"
 }
 
 /// How a file is shown.
@@ -98,9 +115,9 @@ pub fn mime_of(path: str) -> str {
     }
 }
 
-/// `start` is the file to show first, or "". `web` replaces the built-in pages during development.
-layer Viewer(root: str, start: str, prefs: str, web: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
-    let st: std.sync.Mutex<State> = std.sync.Mutex.new(State { docs: [], files: [], fonts: [] })
+/// `state` is the file with the folders seen. `web` replaces the built-in pages during development.
+layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+    let st: std.sync.Mutex<State> = std.sync.Mutex.new(State { docs: [], root: "", files: [], fonts: [] })
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         b.add(.Get, "/", 1)?
@@ -116,27 +133,36 @@ layer Viewer(root: str, start: str, prefs: str, web: str): http.App needs { std.
         b.add(.Get, "/api/fonts", 11)?
         b.add(.Get, "/api/langs", 12)?
         b.add(.Get, "/page/*path", 14)?
+        b.add(.Get, "/api/state", 15)?
+        b.add(.Post, "/api/state", 16)?
+        b.add(.Get, "/api/dirs", 17)?
+        b.add(.Get, "/api/who", 18)?
+        b.add(.Get, "/api/find", 19)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
         if http.unmatched_response(req) is .Some(answer) { return answer }
         if !local_host(req.header("Host") ?? "") { return refuse(403, "unknown host") }
+        // Other sites may link here but not load files into their pages. HTML files are pages of their own, so /page is not covered.
+        if req.route_id() != 14 && (req.header("Sec-Fetch-Site") ?? "") == "cross-site" && (req.header("Sec-Fetch-Mode") ?? "") != "navigate" { return refuse(403, "another site") }
+        let root = root_of(req)
         let answer = match req.route_id() {
             1 => asset(web, "index.html"),
             2 => asset(web, req.param(0) ?? ""),
-            3 => st.with { mut s => {
+            3 => if root.len() == 0 { refuse(404, "folder not found") } else { st.with { mut s => {
                 s.files = list_files(root, MAX_FILES)
-                http.Response.json(200, Files { root: root.clone(), files: s.files.clone(), start: start.clone() })
-            } },
-            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
-            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
-            6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+                s.root = root.clone()
+                http.Response.json(200, Files { root: root.clone(), files: s.files.clone() })
+            } } },
+            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
+            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             7 => st.with { mut s => {
-                let q = Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1" }
+                let q = query_of(req)
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
-                if only.len() == 0 && s.files.len() == 0 { s.files = list_files(root, MAX_FILES) }
-                http.Response.json(200, if only.len() > 0 { search(root, [only], q, rules) } else { search(root, s.files, q, rules) })
+                if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
+                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search(mut s.docs, root, s.files, q, rules) })
             } },
             8 => json_text(std.sys.Fs.read_text(prefs) ?? "{}"),
             9 => save_prefs(req, prefs),
@@ -148,7 +174,15 @@ layer Viewer(root: str, start: str, prefs: str, web: str): http.App needs { std.
                 http.Response.json(200, find_fonts(s.fonts, q, param(req, "fixed") == "1"))
             } },
             12 => http.Response.json(200, Langs { langs: lang_infos() }),
-            14 => page_file(root, decoded(req.param(0) ?? ""), req.header("Host") ?? "", std.sys.Fs.read_text(prefs) ?? ""),
+            14 => {
+                let at = page_parts(req.param(0) ?? "")
+                page_file(open_root(at.root), at.path, req.header("Host") ?? "", std.sys.Fs.read_text(prefs) ?? "")
+            },
+            15 => known_places(state),
+            16 => st.with { mut _s => save_visit(req, state) },
+            17 => list_dirs(typed_path(param(req, "p"), home)),
+            18 => http.Response.bytes(200, std.bytes.of_str(WHO)).with_content_type("text/plain"),
+            19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")
@@ -179,13 +213,13 @@ priv fn asset(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     http.Response.bytes(200, std.bytes.of_str(text)).with_content_type(mime_of(name)).with_header("Content-Security-Policy", CSP)
 }
 
-priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
+priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
     if kind_of(path) == "image" {
         let rev = rev_of(root, path, rules)
         if rev.len() == 0 { return refuse(404, "file not found") }
-        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0 })
+        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0, pretty: false, pretty_error: "" })
     }
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 { s.docs[last].wrap_to(wrap) }
     let d = s.docs[last]
@@ -195,28 +229,40 @@ priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rule
         path: path.clone(), kind: kind_of(path), lang: d.lang.id.clone(), rev: d.rev.clone(),
         lines: d.lines(), width: d.width, bytes: d.text.len(), pattern: pattern_of(path), auto: lang_of(path).id, dir,
         rows: if wrap > 0 { d.tops[d.lines()] } else { d.lines() }, at: if wrap > 0 { d.tops[first] } else { first },
+        pretty: d.pretty, pretty_error: d.pretty_error.clone(),
     })
 }
 
-priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+/// The match next to byte `at` of line `line`.
+priv fn find(mut s: State, root: str, path: str, q: Query, line: u64, at: u64, back: bool, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
+    let last = s.docs.len() - 1
+    if wrap > 0 { s.docs[last].wrap_to(wrap) }
+    http.Response.json(200, near(s.docs[last], q, line, at, back, wrap))
+}
+
+/// Lines, or rows with `wrap`, as HTML; the matches of `q` are marked.
+priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 {
         s.docs[last].wrap_to(wrap)
         let total = s.docs[last].tops[s.docs[last].lines()]
         let start = std.num.min(from, total)
-        let w = s.docs[last].wrapped(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start))
+        let w = s.docs[last].wrapped(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start), q)
         return http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows: w.rows, nums: w.nums, cont: w.cont })
     }
     let lines = s.docs[last].lines()
     let start = std.num.min(from, lines)
     let end = start + std.num.min(std.num.min(count, MAX_COUNT), lines - start)
-    let rows: Vec<str> = if end > start { s.docs[last].html(start, end, []) } else { [] }
+    let hits: Vec<Vec<Hit>> = []
+    if !q.blank() { for i in start..end { hits.push(s.docs[last].hits_on(q, i, 0, MAX_SHOWN)) } }
+    let rows: Vec<str> = if end > start { s.docs[last].html(start, end, hits) } else { [] }
     http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows, nums: [], cont: false })
 }
 
-priv fn part(mut s: State, root: str, path: str, n: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+priv fn part(mut s: State, root: str, path: str, n: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if s.docs[last].parts.len() == 0 { s.docs[last].parts = if kind_of(path) == "diagram" { [render_diagram(s.docs[last].text)] } else { render_md(s.docs[last].text, rules.own) } }
     let parts = s.docs[last].parts.len()
@@ -229,16 +275,7 @@ priv fn save_prefs(req: http.Request, prefs: str) -> http.Response needs { std.s
     if !(req.header("Content-Type") ?? "").starts_with("application/json") { return refuse(415, "expected JSON") }
     let body = req.body_bytes()
     try { let _ = std.json.decode_value_bytes(body, 16)? } catch { std.json.Bad { .. } => return refuse(422, "invalid JSON") }
-    try {
-        std.sys.Fs.make_dir_all(std.path.parent(prefs)?)?
-        // Written beside the target and renamed, so a crash never leaves half a file.
-        std.sys.Fs.write("$prefs.new", body.to_vec())?
-        std.sys.Fs.rename("$prefs.new", prefs)?
-        json_text("{\"ok\":true}")
-    } catch {
-        std.sys.IoError { kind, path } => refuse(500, "$path: $kind"),
-        NotFound { .. } => refuse(500, "no settings folder"),
-    }
+    write_whole(prefs, body)
 }
 
 /// The file itself. Everything but images is plain text, and nothing in it may run.
@@ -249,7 +286,8 @@ priv fn raw(root: str, path: str) -> http.Response needs { std.sys.Fs } {
     http.Response.bytes(200, bytes).with_content_type(mime).with_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 }
 
-struct Args { path: str = ".", port: u64 = 0, open: bool = true }
+/// Without a `path` the page opens where the user was last.
+struct Args { path: str = "", port: u64 = 0, open: bool = true }
 
 priv fn parse_args(argv: Vec<str>) -> Option<Args> {
     let a = Args {}
@@ -271,6 +309,11 @@ priv fn parse_args(argv: Vec<str>) -> Option<Args> {
     .Some(a)
 }
 
+priv fn show(url: str, open: bool) needs { std.sys.Process, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("paper: $url")
+    if open { open_browser(url) }
+}
+
 priv fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
     let c = std.sys.command("xdg-open")
     c.args.push(url.clone())
@@ -284,6 +327,18 @@ priv fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
     } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("paper: xdg-open: $kind; open $url yourself") }
 }
 
+/// The page opened at a folder and a file in it.
+pub fn address(base: str, root: str, start: str) -> str {
+    if root.len() == 0 { return base.clone() }
+    let out = "$base?root="
+    std.url.encode_component(mut out, root)
+    if start.len() > 0 {
+        out.push("&p=")
+        std.url.encode_component(mut out, start)
+    }
+    out
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host } {
         let argv = std.os.args()
@@ -293,23 +348,25 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
             std.sys.Stdio.eprintln("usage: paper [PATH] [--port N] [--no-open]")
             return 2
         }
-        let target = std.sys.Fs.resolve(args.path) ?? ""
-        if target.len() == 0 || !(std.sys.Fs.exists(target) ?? false) { std.sys.Stdio.eprintln("paper: ${args.path}: not found"); return 1 }
-        let is_dir = std.sys.Fs.stat(target)?.kind == std.sys.FileKind.Dir
-        let root = if is_dir { target.clone() } else { std.path.parent(target) ?? "/" }
-        let start = if is_dir { "" } else { base_name(target) }
+        let target = if args.path.len() > 0 { std.sys.Fs.resolve(args.path) ?? "" } else { "" }
+        if args.path.len() > 0 && !(std.sys.Fs.exists(target) ?? false) { std.sys.Stdio.eprintln("paper: ${args.path}: not found"); return 1 }
+        let whole = is_dir(target)
+        let root = if whole || target.len() == 0 { target.clone() } else { std.path.parent(target) ?? "/" }
+        let start = if whole { "" } else { base_name(target) }
         let home = std.sys.Env.var("HOME") ?? "/"
         let config = std.sys.Env.var("XDG_CONFIG_HOME") ?? std.path.join(home, ".config")
         let prefs = std.path.join(config, "paper-md-blood/prefs.json")
+        let state = std.path.join(std.sys.Env.var("XDG_STATE_HOME") ?? std.path.join(home, ".local/state"), "paper-md-blood/state.json")
         let web = std.sys.Env.var("PAPER_WEB") ?? ""
 
         let exe = std.sys.Fs.resolve("/proc/self/exe") ?? ""
         let started = stamp(exe)
 
+        let handed = is_handed(std.sys.Env.var("LISTEN_FDS") ?? "", std.sys.Env.var("LISTEN_PID") ?? "", std.os.current_pid())
         let port = if args.port > 0 { args.port } else { FIRST_PORT }
         let last = port + PORTS_TO_TRY
         let tries: u64 = 0
-        let listener = loop {
+        let listener = if handed { std.os.from_raw(HANDED) } else { loop {
             let bound = try http.listen(port.to_u16())
             match move bound {
                 .Ok(fd) => break fd,
@@ -318,23 +375,27 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                     tries += 1
                     if tries > PORT_TRIES { std.sys.Stdio.eprintln("paper: port $port is taken"); return 1 }
                     std.sys.Clock.sleep(std.time.millis(50))
+                } else if answers(port) {
+                    // One server is enough: the page opens in the one that runs.
+                    show(address("http://paper.localhost:$port/", root, start), args.open)
+                    return 0
                 } else {
                     if port >= last { fail e }
                     port += 1
                 },
             }
-        }
+        } }
         defer std.sys.Net.close_quiet(move listener)
-        let url = "http://127.0.0.1:$port/"
-        std.sys.Stdio.eprintln("paper: $root at $url")
-        if args.open { open_browser(url) }
-        provide { Viewer(root, start, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(root, prefs, web, exe, started) } {
+        if handed { std.sys.Net.set_nonblocking(listener, true)? } else { show(address("http://paper.localhost:$port/", root, start), args.open) }
+        provide { Viewer(home, state, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(prefs, web, exe, started, handed) } {
             http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(TICK_MS), drain_ms: 300 })?
         }
-        // Serving ends only when a new build has taken this program's place.
+        // systemd starts the program again, the new build too, when somebody asks.
+        if handed { return 0 }
+        // Otherwise serving ends only when a new build has taken this program's place.
         std.sys.Stdio.eprintln("paper: starting the new build")
         provide { std.sys.ProcSys } {
-            try { std.sys.exec_replace(exe, [exe.clone(), target.clone(), "--port", "$port", "--no-open"], std.sys.Env.snapshot())? } catch {
+            try { std.sys.exec_replace(exe, [exe.clone(), "--port", "$port", "--no-open"], std.sys.Env.snapshot())? } catch {
                 std.os.Errno { code } => { std.sys.Stdio.eprintln("paper: cannot start $exe: error $code"); return 1 },
             }
         }

@@ -16,27 +16,34 @@ node --test web/route.test.mjs   # один файл фронта
 | Языки и имена файлов | `langs_tests.blood` |
 | Свои слова | `words_tests.blood` |
 | Перенос | `wrap_tests.blood` |
-| Поиск, путь вне корня, `Host` | `search_tests.blood` |
+| Поиск, путь вне папки, `Host` | `search_tests.blood` |
+| Шаг по совпадениям и отметки в рядах | `near_tests.blood` |
+| Разворот JSON и JavaScript, два вида файла | `pretty_tests.blood`, `pretty_js_tests.blood` |
+| Последние папки, адрес страницы | `memory_tests.blood` |
+| Сон и запуск через systemd | `wake_tests.blood` |
 | Доверие к HTML | `html_tests.blood` |
 | Шрифты | `fonts_tests.blood` |
 | Графы, классы, состояния, ER, последовательности | `diagram_tests.blood` |
 | Остальные типы схем | `scene_tests.blood` |
 | Виртуальный скролл | `web/geometry.test.mjs` |
-| CSS подсветки, шрифты, доверие в браузере | `web/theme.test.mjs` |
+| CSS подсветки, шрифты, размеры, доверие в браузере | `web/theme.test.mjs` |
+| Место вкладки, история, дерево файлов, выбор папки | `web/state.test.mjs` |
+| Клавиши движения, номер строки | `web/motions.test.mjs` |
 | Прокладка линий | `web/route.test.mjs` |
 | Рисование и перетаскивание схем | `web/graph.test.mjs`, `web/diagram.test.mjs` |
 | Блоки расступаются, вид блока, размер | `web/push.test.mjs`, `web/slime.test.mjs`, `web/resize.test.mjs` |
 
-Тестов нет у HTTP-ответов целиком, `live.blood`, `web/app.mjs`, `web/vlist.mjs` и `web/settings.mjs`.
+Тестов нет у HTTP-ответов целиком, `live.blood`, `web/app.mjs`, `web/view.mjs` и `web/search.mjs`.
+У `web/vlist.mjs`, `web/settings.mjs` и `web/folders.mjs` проверены только отдельные функции.
 При правке в них проверьте поведение на запущенной программе.
 
 ## Проверка сервера вручную
 
-Свой `XDG_CONFIG_HOME` нужен, чтобы не изменить настройки пользователя.
+Свои `XDG_CONFIG_HOME` и `XDG_STATE_HOME` нужны, чтобы не изменить настройки и последние папки пользователя.
 
 ```bash
-XDG_CONFIG_HOME="$(mktemp -d)" ./paper . --no-open --port 7990
-curl -s 'http://127.0.0.1:7990/api/open?p=README.md'
+XDG_CONFIG_HOME="$(mktemp -d)" XDG_STATE_HOME="$(mktemp -d)" ./paper . --no-open --port 7990
+curl -sG http://127.0.0.1:7990/api/open --data-urlencode "root=$PWD" -d p=README.md
 ```
 
 ## Соглашения
@@ -51,4 +58,4 @@ curl -s 'http://127.0.0.1:7990/api/open?p=README.md'
 Их читают `web/graph.test.mjs` и `web/route.test.mjs`. Исходный текст Mermaid для них не сохранён.
 
 После изменения `Diagram`, `Node`, `Edge` или `Group` обновите фикстуры. Чтобы получить JSON, откройте файл `.mmd`
-через `/api/md?p=…&part=0` и раскодируйте атрибут `data-diagram`.
+через `/api/md?root=…&p=…&part=0` и раскодируйте атрибут `data-diagram`.

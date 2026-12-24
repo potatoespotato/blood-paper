@@ -1,0 +1,17 @@
+board_id: c302960b-1043-46f3-99bb-ef5137b3f7a3
+folder: /home/potato/code/paper-md-blood
+storage: ~/.local/share/kanban/kanban.db
+title: paper
+export: docs/kanban/tasks.json
+repos:
+  paper:
+    path: ~/code/paper-md-blood
+    integration_branch: main
+    gates: ["~/.blood/bin/blood check", "~/.blood/bin/blood test", "node --test web/*.test.mjs"]
+    regression: ["~/.blood/bin/blood check", "~/.blood/bin/blood test", "node --test web/*.test.mjs"]
+fields:
+  layer: { default: "", choices: ["", server, web, docs] }
+  epic: { default: "" }
+dump:
+  key_order: [id, domain, layer, epic, title, status, blocked_by, branch, note, acceptance]
+  domains: { group_by: layer, order: [infra, pretty, nav, search, perf] }

@@ -7,7 +7,8 @@
 
 ## Как это работает
 
-1. `GET /page/<путь>` отдаёт файл с заголовком `Content-Security-Policy` (`page_file`, `html.blood`).
+1. `GET /page/<N>/<папка>/<путь>` отдаёт файл с заголовком `Content-Security-Policy` (`page_file`, `html.blood`).
+   N — число шагов в пути папки (`page_parts`). Папка в адресе нужна, чтобы работали относительные ссылки страницы.
 2. `page_policy` всегда ставит `sandbox` без `allow-same-origin`. Это даёт странице отдельный origin.
 3. `trusts` сравнивает полный путь файла с каталогами из `prefs.trusted`.
 4. Браузер повторяет те же права в атрибуте `sandbox` у `iframe`. Решение сервера главнее.

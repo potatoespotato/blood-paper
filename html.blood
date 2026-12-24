@@ -34,6 +34,24 @@ pub fn decoded(path: str) -> str {
     try { std.url.decode_segment(path, mut out)?; out } catch { std.Malformed { .. } => "" }
 }
 
+priv struct PagePath { root: str, path: str }
+
+/// Splits the address `N/folder/file`: the first N steps after the number are the folder.
+/// The server takes no encoded slashes, and relative links in the page need the plain path.
+pub fn page_parts(address: str) -> PagePath {
+    let cut = address.find("/") ?? address.len()
+    let left = std.num.parse_u64(address[0..cut]) ?? return PagePath { root: "", path: "" }
+    for at in cut..address.len() {
+        if address.byte(at) != '/' { continue }
+        if left == 0 {
+            let root = if at == cut { "/" } else { decoded(address[cut..at]) }
+            return PagePath { root, path: decoded(address[at + 1..address.len()]) }
+        }
+        left -= 1
+    }
+    PagePath { root: "", path: "" }
+}
+
 /// A file as the page's own address, so that relative links in it work.
 pub fn page_file(root: str, path: str, host: str, prefs: str) -> http.Response needs { std.sys.Fs } {
     let .Some(full) = inside(root, path) else { return refuse(404, "file not found") }

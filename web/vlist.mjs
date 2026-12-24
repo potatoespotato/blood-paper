@@ -8,6 +8,30 @@ export function rowHtml(number, html) {
   return `<span class="ln">${number}</span><span>${html}</span>`;
 }
 
+/** How many characters of `text` its first `bytes` bytes of UTF-8 are. */
+export function charsIn(text, bytes) {
+  let i = 0;
+  while (i < text.length && bytes > 0) {
+    const code = text.codePointAt(i);
+    bytes -= code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+    i += code < 0x10000 ? 1 : 2;
+  }
+  return i;
+}
+
+/** The box on screen of character `at` in an element. */
+function boxAt(el, at) {
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let node; (node = walk.nextNode()); at -= node.length) {
+    if (at >= node.length) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + 1);
+    return range.getBoundingClientRect();
+  }
+  return null;
+}
+
 /** The selected text; the rows of a wrapped line are joined again. Null leaves the copy to the browser. */
 export function copiedText(selection) {
   if (!selection?.rangeCount || selection.isCollapsed) return null;
@@ -32,6 +56,10 @@ export class VirtualList {
     this.waiting = new Set();
     this.shown = new Map();
     this.target = -1;
+    /** Rises when the pages have to be asked for again. */
+    this.version = 0;
+    /** What `reveal` still waits for. */
+    this.sought = null;
     this.topLine = line;
     this.el = document.createElement('div');
     this.el.className = 'vlist';
@@ -43,7 +71,7 @@ export class VirtualList {
     this.size.className = 'vlist-size';
     this.size.style.width = `${(wrap || width) + String(lines).length + 6}ch`;
     this.size.style.fontFamily = 'var(--font-mono)';
-    this.size.style.fontSize = 'calc(var(--font-size) * var(--code-font-scale, 0.92))';
+    this.size.style.fontSize = 'var(--code-font-size)';
     this.el.append(this.size);
     host.replaceChildren(this.el);
     this.geometry = new Geometry(rows, rowHeight, this.el.clientHeight);
@@ -69,7 +97,8 @@ export class VirtualList {
     this.observer.disconnect();
   }
 
-  get topRow() { return Math.floor(this.geometry.top / this.rowHeight); }
+  /** The first row on screen. The browser rounds a scroll to a pixel of the screen, so one that lacks a pixel is there. */
+  get topRow() { return Math.floor((this.geometry.top + 1) / this.rowHeight); }
 
   /** The line of a row, from 0; undefined until its page has loaded. */
   lineOf(row) {
@@ -92,13 +121,47 @@ export class VirtualList {
     this.draw();
   }
 
-  /** Shows `row` at the top; with `mark`, a line from 0, a third of the way down and that line marked. */
-  goTo(row, mark = -1) {
+  /** Shows `row` at the top, or a third of the way down with `lower`. The line `mark`, from 0, stands out. */
+  goTo(row, mark = -1, lower = mark >= 0) {
     this.target = mark;
-    const lead = mark >= 0 ? this.geometry.view / 3 : 0;
+    this.sought = null;
+    const lead = lower && mark >= 0 ? this.geometry.view / 3 : 0;
     this.el.scrollTop = this.geometry.moveTo(row * this.rowHeight - lead);
     for (const [i, box] of this.shown) this.fill(box, i);
     this.draw();
+  }
+
+  /** Scrolls by any number of rows, to the start of a row; unlike a plain scroll it is exact in a squeezed list too. */
+  moveBy(rows) {
+    this.el.scrollTop = this.geometry.moveTo((Math.round(this.geometry.top / this.rowHeight) + rows) * this.rowHeight);
+    this.draw();
+  }
+
+  /** Scrolls sideways, once the row has loaded, so that byte `at` of its text can be seen. */
+  reveal(row, at) {
+    this.sought = { row, at };
+    this.uncover();
+  }
+
+  uncover() {
+    if (!this.sought) return;
+    const { row, at } = this.sought;
+    const box = this.shown.get(row);
+    if (!box || !this.pages.has(Math.floor(row / PAGE))) return;
+    this.sought = null;
+    const text = box.lastElementChild;
+    const place = boxAt(text, charsIn(text.textContent, at));
+    if (!place) return;
+    const { left } = this.el.getBoundingClientRect();
+    const from = left + box.firstElementChild.offsetWidth;
+    const to = left + this.el.clientWidth;
+    if (place.left < from || place.right > to) this.el.scrollLeft += place.left - from - (to - from) / 3;
+  }
+
+  /** Asks for the pages again; the rows stay as they are until the new ones come. */
+  refresh() {
+    this.version++;
+    this.fetchVisible();
   }
 
   draw() {
@@ -142,25 +205,29 @@ export class VirtualList {
     const [first, last] = this.geometry.range(PAGE / 2);
     for (let p = Math.floor(first / PAGE); p * PAGE < last; p++) {
       const known = this.pages.get(p);
-      if (known) { this.pages.delete(p); this.pages.set(p, known); } else this.fetchPage(p);
+      if (known) { this.pages.delete(p); this.pages.set(p, known); }
+      if (known?.version !== this.version) this.fetchPage(p);
     }
   }
 
   async fetchPage(p) {
     if (this.waiting.has(p)) return;
     this.waiting.add(p);
+    const { version } = this;
     try {
       const page = await this.load(p * PAGE, PAGE);
       if (this.closed) return;
       if (page.rev !== this.rev) { this.onStale(); return; }
-      this.pages.set(p, page);
+      this.pages.set(p, { ...page, version });
       while (this.pages.size > KEEP_PAGES) this.pages.delete(this.pages.keys().next().value);
       for (const [i, row] of this.shown) if (Math.floor(i / PAGE) === p) this.fill(row, i);
       this.moved();
+      this.uncover();
     } catch (error) {
       console.warn('lines', p, error);
     } finally {
       this.waiting.delete(p);
+      if (version !== this.version && !this.closed) this.fetchVisible();
     }
   }
 }

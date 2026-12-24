@@ -1,4 +1,6 @@
-import { el, openPicker } from './picker.mjs';
+import { html } from './preact.mjs';
+import { openPicker } from './picker.mjs';
+import { changePrefs, langs, prefs, shown } from './state.mjs';
 
 /** The rows for a query: every word must occur in the id, the title or the file patterns. */
 export function findLangs(langs, query, auto) {
@@ -11,23 +13,26 @@ export function findLangs(langs, query, auto) {
   return all.filter((l) => words.every((w) => `${l.name} ${l.title} ${l.files}`.toLowerCase().includes(w)));
 }
 
-/** Chooses the language for all files like `info`. `pick(id)` gets a language id, 'text' or 'auto'. */
-export function chooseLang({ info, langs, chosen, pick }) {
+export const escaped = (text) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/** Chooses the language for all files like the one on screen. */
+export function chooseLang() {
+  const { pattern, auto } = shown.value.info;
   openPicker({
-    title: `Язык для ${info.pattern}`,
+    title: `Язык для ${pattern}`,
     placeholder: 'Язык или расширение',
-    value: chosen ?? 'auto',
-    pick,
-    foot: el('p', { className: 'hint pick-foot', textContent: `Действует на все файлы ${info.pattern} во всех проектах.` }),
+    value: prefs.value.languages[pattern] ?? 'auto',
+    pick: (id) => {
+      const { [pattern]: _, ...others } = prefs.value.languages;
+      changePrefs({ languages: id === 'auto' ? others : { ...others, [pattern]: id } });
+    },
+    foot: () => html`<p class="hint pick-foot">${`Действует на все файлы ${pattern} во всех проектах.`}</p>`,
     load: async (query) => {
-      const rows = findLangs(langs, query, info.auto);
-      const box = el('div', {}, ...rows.map(({ name, title, files }) => {
-        const row = el('div', { className: 'pick' }, el('span', { textContent: title }), el('span', { className: 'hint', textContent: files }));
-        row.dataset.name = name;
-        row.setAttribute('role', 'option');
-        return row;
-      }));
-      return { html: box.innerHTML, note: rows.length ? '' : 'Нет такого языка' };
+      const rows = findLangs(langs.value, query, auto);
+      return {
+        html: rows.map(({ name, title, files }) => `<div class="pick" role="option" data-name="${escaped(name)}"><span>${escaped(title)}</span><span class="hint">${escaped(files)}</span></div>`).join(''),
+        note: rows.length ? '' : 'Нет такого языка',
+      };
     },
   });
 }

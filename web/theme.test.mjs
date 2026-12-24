@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findLangs } from './langs.mjs';
-import { validGroup, fontStack, syntaxCss, trustedBy } from './theme.mjs';
+import { readPrefs, validGroup, fontStack, syntaxCss, trustedBy } from './theme.mjs';
 
 const order = (css, ...parts) => parts.map((p) => css.indexOf(p)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
 
@@ -42,4 +42,12 @@ test('a trusted folder covers those below it and not its neighbours', () => {
   assert.deepEqual(trustedBy(trusted, '/a/reports/2026'), ['/a/reports']);
   assert.deepEqual(trustedBy(trusted, '/a/reports-old'), []);
   assert.deepEqual(trustedBy(['/'], '/x'), ['/']);
+});
+
+test('sizes relative to the text become pixels, once', () => {
+  const old = readPrefs({ fontSize: 20, codeScale: 0.9, theme: 'sepia' });
+  assert.deepEqual([old.fontSize, old.headingFontSize, old.monoFontSize, old.theme, 'codeScale' in old], [20, 32, 18, 'sepia', false]);
+  assert.deepEqual(readPrefs({ ...old, fontSize: 10, codeScale: 0.5 }).monoFontSize, 18);
+  const fresh = readPrefs({});
+  assert.deepEqual([fresh.headingFontSize, fresh.monoFontSize], [21, 12]);
 });

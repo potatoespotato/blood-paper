@@ -9,10 +9,10 @@ pub const TICK_MS: u64 = 500
 @derive(std.Json)
 struct Now { build: str, rev: str }
 
-priv struct Watched { conn: http.ConnId, path: str, sent: str }
+priv struct Watched { conn: http.ConnId, root: str, path: str, sent: str }
 
 /// `seen` is the program file as of the last tick, `refused` one that did not start.
-priv struct LiveState { watched: Vec<Watched>, seen: str, refused: str }
+priv struct LiveState { watched: Vec<Watched>, seen: str, refused: str, idle: Idle }
 
 /// Identifies the contents of a file without reading it; empty when there is no file.
 pub fn stamp(path: str) -> str needs { std.sys.Fs } {
@@ -31,10 +31,10 @@ priv fn build_of(started: str, web: str) -> str needs { std.sys.Fs } {
 }
 
 /// Adds the event stream to the app. `exe` is the program file and `started` its stamp when this process began;
-/// the server stops for good once a new, working program is in its place, and `main` then starts that one.
-layer Live(root: str, prefs: str, web: str, exe: str, started: str): http.Exchange, http.Ticker
+/// the server stops once a new, working program is in its place. With `sleeps` it also stops when nobody needs it.
+layer Live(prefs: str, web: str, exe: str, started: str, sleeps: bool): http.Exchange, http.Ticker
     needs { http.App, http.SseHub, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let st: std.sync.Mutex<LiveState> = std.sync.Mutex.new(LiveState { watched: [], seen: "", refused: "" })
+    let st: std.sync.Mutex<LiveState> = std.sync.Mutex.new(LiveState { watched: [], seen: "", refused: "", idle: Idle { since: 0, used: true } })
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut b)?
@@ -42,13 +42,15 @@ layer Live(root: str, prefs: str, web: str, exe: str, started: str): http.Exchan
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        st.with { mut s => s.idle.used = true }
         if meta.route_id != EVENTS_ROUTE { return .Reply(http.App.handle(mut req)) }
         if !local_host(req.header("Host") ?? "") { return .Reply(refuse(403, "unknown host")) }
         let path = param(req, "p")
+        let root = root_of(req)
         let now = now_text(build_of(started, web), root, path, Rules.parse(std.sys.Fs.read_text(prefs) ?? ""))
         // The first event tells a page that was away whether it missed something.
         let _ = http.SseHub.push_to(meta.conn_id, http.SseFrame.data(now.clone()))
-        st.with { mut s => s.watched.push(Watched { conn: meta.conn_id, path, sent: now }) }
+        st.with { mut s => s.watched.push(Watched { conn: meta.conn_id, root, path, sent: now }) }
         .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000 } }
     }
 
@@ -58,13 +60,14 @@ layer Live(root: str, prefs: str, web: str, exe: str, started: str): http.Exchan
         }
     }
 
-    fn on_tick(_now_ms: u64) -> http.TickAction {
+    fn on_tick(now_ms: u64) -> http.TickAction {
         st.with { mut s => {
+            if sleeps && s.idle.over(now_ms, s.watched.len() > 0, sleep_minutes(std.sys.Fs.read_text(prefs) ?? "")) { return .Stop }
             if s.watched.len() > 0 {
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 let build = build_of(started, web)
                 for i in 0..s.watched.len() {
-                    let now = now_text(build, root, s.watched[i].path, rules)
+                    let now = now_text(build, s.watched[i].root, s.watched[i].path, rules)
                     if now != s.watched[i].sent && http.SseHub.push_to(s.watched[i].conn, http.SseFrame.data(now.clone())) { s.watched[i].sent = now }
                 }
             }

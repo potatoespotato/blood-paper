@@ -33,7 +33,11 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Новый язык | `langs.blood` | `docs/specs/highlighting.md` |
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
-| Поиск | `search.blood` | `docs/api.md` |
+| Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
+| Разворот minified-файлов | `pretty.blood`, `pretty_js.blood` | `docs/specs/minified.md` |
+| Запуск, сон, последние папки | `wake.blood`, `memory.blood`, `scripts/install.sh` | `docs/specs/launch.md` |
+| Место вкладки, показ файла | `web/state.mjs`, `web/view.mjs` | `docs/architecture.md` |
+| Клавиши | `web/app.mjs`, `web/motions.mjs` | `README.md` |
 | Markdown | `markdown.blood` | `docs/architecture.md` |
 | HTML-страницы и доверие | `html.blood` | `docs/specs/html.md` |
 | Схемы: разбор и расстановка | `diagram.blood`, `scene.blood`, `layout.blood` и модули типов | `docs/specs/diagrams.md` |
@@ -45,7 +49,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 Всегда:
 - получайте путь к файлу проекта только через `inside()` (`docs.blood`);
 - экранируйте текст в HTML через `push_escaped` или `push_line` (`text.blood`);
-- слушайте только `127.0.0.1` и проверяйте `Host` через `local_host`;
+- слушайте только `127.0.0.1`, проверяйте `Host` через `local_host` и не отвечайте другим сайтам;
 - после правки в `web/` запускайте `just build`, иначе `assets.blood` устареет;
 - меняйте документ в том же изменении, что и описанное в нём поведение.
 
@@ -55,6 +59,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 
 Никогда:
 - не правьте `assets.blood` руками: его создаёт `scripts/assets.py`;
+- не правьте `web/preact.mjs` руками: его создаёт `scripts/vendor.sh`;
 - не выполняйте скрипты из HTML вне доверенных каталогов;
 - не давайте HTML-странице origin самого `paper`;
 - не меняйте каталог и процессы старого `paper-md`.

@@ -1,0 +1,121 @@
+/// Lays out JSON written without line breaks; `pretty_js.blood` does it for JavaScript.
+/// `std.json.format_pretty` is no help here: it refuses broken JSON.
+namespace paper
+
+/// Lines longer than this on average, in bytes, count as minified.
+const LONG_LINE: u64 = 500
+const SPACES: str = "                                                                "
+
+/// Whether the file is shown laid out: JSON or JavaScript named like `*.min.js`, or with very long lines.
+pub fn wants_pretty(path: str, lang: Lang, text: str) -> bool {
+    let ext = ext_of(path)
+    // One record per line is the point of these.
+    if !(lang.id == "json" || lang.id == "javascript") || ext == "ndjson" || ext == "jsonl" { return false }
+    if (ext == "json" || ext == "js" || ext == "mjs" || ext == "cjs") && std.text.ascii_lower_str(base_name(path)).ends_with(".min.${ext}") { return true }
+    let bytes = std.bytes.of_str(text)
+    let n = bytes.len()
+    let breaks: u64 = 0
+    let at = std.bytes.find_byte(bytes, 0, n, '\n')
+    while at < n {
+        breaks += 1
+        at = std.bytes.find_byte(bytes, at + 1, n, '\n')
+    }
+    let lines = if n > 0 && bytes[n - 1] != '\n' { breaks + 1 } else { breaks }
+    n - breaks > lines * LONG_LINE
+}
+
+@derive(Copy, std.Eq)
+priv enum Last { Start, Open, Close, Comma, Colon, Text, Word }
+
+@derive(Copy, std.Eq)
+priv enum Gap { No, Space, Line }
+
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' }
+
+priv fn ends_word(c: u8) -> bool {
+    is_blank(c) || c == '"' || c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ':'
+}
+
+/// One past the string that starts at `from`. A string without its closing quote ends with its line.
+priv fn quoted_end(s: [u8], from: u64) -> u64 {
+    let i = from + 1
+    while i < s.len() {
+        match s[i] {
+            '\\' => i += if i + 1 < s.len() && s[i + 1] != '\n' { 2 } else { 1 },
+            '"' => return i + 1,
+            '\n' => return i,
+            _ => i += 1,
+        }
+    }
+    s.len()
+}
+
+/// A line break and the indent; false when the text would pass `limit`.
+priv fn new_line(mut out: std.bytes.Bytes, depth: u64, limit: u64) -> bool {
+    let left = depth * 2
+    if out.len() + 1 + left > limit { return false }
+    out.push_byte('\n')
+    while left > 0 {
+        let some = std.num.min(left, SPACES.len())
+        out.push_str(SPACES[0..some])
+        left -= some
+    }
+    true
+}
+
+/// `text` with a line per value, in one pass. Only blanks between tokens change, so broken JSON comes out as broken
+/// as it was. None when the result is larger than `limit` bytes.
+pub fn lay_out(text: str, limit: u64) -> Option<str> {
+    let s = std.bytes.of_str(text)
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(std.num.min(n + n / 2, limit))
+    let last: Last = .Start
+    let gap: Gap = .No
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if is_blank(c) {
+            if c == '\n' { gap = .Line } else if gap == .No { gap = .Space }
+            i += 1
+            continue
+        }
+        let closes = c == '}' || c == ']'
+        if closes && depth > 0 { depth -= 1 }
+        let breaks = match last {
+            .Start | .Colon => false,
+            .Open => !closes,
+            .Comma => true,
+            .Close => c != ',' && c != ':',
+            // Two values in a row are not JSON; they stay on the lines they had.
+            .Text | .Word => closes || (gap == .Line && c != ',' && c != ':'),
+        }
+        if breaks {
+            if !new_line(mut out, depth, limit) { return .None }
+        } else if gap != .No && last == .Word && !ends_word(c) {
+            out.push_byte(' ')
+        }
+        let end = i + 1
+        if c == '{' || c == '[' {
+            depth += 1
+            last = .Open
+        } else if closes {
+            last = .Close
+        } else if c == ',' {
+            last = .Comma
+        } else if c == ':' {
+            last = .Colon
+        } else if c == '"' {
+            end = quoted_end(s, i)
+            last = .Text
+        } else {
+            while end < n && !ends_word(s[end]) { end += 1 }
+            last = .Word
+        }
+        if out.len() + (end - i) > limit { return .None }
+        out.push_bytes(s[i..end])
+        gap = .No
+        i = end
+    }
+    .Some(out.to_str() ?? return .None)
+}

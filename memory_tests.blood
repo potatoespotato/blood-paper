@@ -1,0 +1,41 @@
+namespace paper
+
+fn seen(root: str, path: str) -> Seen { Seen { root: root.clone(), path: path.clone(), line: 7, top: 0 } }
+
+test "the latest folder comes first, once, and keeps its file" {
+    let m = Memory.parse("")
+    m.note(seen("/a", "x.md"))
+    m.note(seen("/b", "y.md"))
+    m.note(seen("/a", ""))
+    assert m.folders.len() == 2
+    assert m.folders[0] == seen("/a", "x.md")
+    m.note(seen("/a", "z.md"))
+    assert m.folders[0].path == "z.md"
+}
+
+test "only so many folders are kept" {
+    let m = Memory.parse("")
+    for i in 0..50 { m.note(seen("/$i", "")) }
+    assert m.folders.len() == 30
+    assert m.folders[0].root == "/49"
+}
+
+test "the state survives saving, and a broken file is an empty one" {
+    let m = Memory.parse("")
+    m.note(seen("/a", "x.md"))
+    m.files = false
+    let back = Memory.parse(std.json.encode(m))
+    assert back.folders == m.folders && !back.files
+    assert Memory.parse("{\"folders\":5}").folders.len() == 0
+}
+
+test "a typed path may start at home" {
+    assert typed_path("~/docs", "/home/me") == "/home/me/docs"
+    assert typed_path("", "/home/me") == "/home/me"
+    assert typed_path("/etc", "/home/me") == "/etc"
+}
+
+test "an address opens a folder and a file" {
+    assert address("http://x/", "", "") == "http://x/"
+    assert address("http://x/", "/a b", "c&d.md") == "http://x/?root=%2Fa%20b&p=c%26d.md"
+}
