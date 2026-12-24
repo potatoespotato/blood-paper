@@ -1,0 +1,671 @@
+{
+  "meta": {
+    "title": "paper",
+    "epics": {}
+  },
+  "domains": [
+    {
+      "key": "infra",
+      "title": "infra",
+      "counts": {
+        "docs": "1/1",
+        "web": "1/1"
+      },
+      "gaps": 0,
+      "key_gap": "",
+      "hub": null
+    },
+    {
+      "key": "nav",
+      "title": "nav",
+      "counts": {
+        "server": "0/1",
+        "web": "3/4"
+      },
+      "gaps": 2,
+      "key_gap": "",
+      "hub": null
+    },
+    {
+      "key": "perf",
+      "title": "perf",
+      "counts": {
+        "server": "1/2"
+      },
+      "gaps": 1,
+      "key_gap": "",
+      "hub": null
+    },
+    {
+      "key": "pretty",
+      "title": "pretty",
+      "counts": {
+        "server": "1/2",
+        "web": "0/1"
+      },
+      "gaps": 2,
+      "key_gap": "",
+      "hub": null
+    },
+    {
+      "key": "search",
+      "title": "search",
+      "counts": {
+        "server": "2/6"
+      },
+      "gaps": 4,
+      "key_gap": "",
+      "hub": null
+    },
+    {
+      "key": "settings",
+      "title": "settings",
+      "counts": {
+        "web": "1/1"
+      },
+      "gaps": 0,
+      "key_gap": "",
+      "hub": null
+    }
+  ],
+  "tasks": [
+    {
+      "id": "infra-1",
+      "domain": "infra",
+      "layer": "docs",
+      "epic": "",
+      "title": "Влить docs/project-docs и перевести gates на just verify",
+      "status": "done",
+      "blocked_by": [],
+      "note": "Ветка docs/project-docs, worktree .claude/worktrees/project-docs: правки не закоммичены, их ведёт другая сессия. Не трогать без согласования. После слияния заменить gates и regression в .kanban на just verify.",
+      "acceptance": []
+    },
+    {
+      "id": "infra-2",
+      "domain": "infra",
+      "layer": "web",
+      "epic": "",
+      "title": "Влить worktree-app-state: Preact, папка на вкладку",
+      "status": "done",
+      "blocked_by": [],
+      "note": "Ветка worktree-app-state, worktree .claude/worktrees/app-state: 2 коммита сверх main и незакоммиченные правки, их ведёт другая сессия. Не трогать без согласования. Переписан web/app.mjs, изменены docs.blood и main.blood, поэтому карточки кода ждут эту.",
+      "acceptance": []
+    },
+    {
+      "id": "pretty-1",
+      "domain": "pretty",
+      "layer": "server",
+      "epic": "viewer",
+      "title": "Развернуть minified JSON: сервер и API",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/pretty-1-json-server",
+      "note": "Новый pretty.blood: линейный проход, переносы после { [ и запятой, отступ по глубине. Результат идёт в Doc вместо исходного текста, файл на диске не меняется. Включать само: *.min.json или средняя длина строки больше 500 байт. .ndjson и .jsonl не трогать. Битый JSON не отвергать. Развёрнутый текст не больше 256 MB, иначе исходный вид и причина. API принимает признак исходного вида и сообщает, что текст развёрнут. Номера строк и поиск — по показанному тексту. Проверить на minified-версии ~/tmp/paper-json/orders.json. | Мержить строго после search-1 и perf-1.",
+      "acceptance": [
+        {
+          "text": "*.min.json и JSON со средней строкой больше 500 байт открываются развёрнутыми; при 500 байт и меньше текст исходный",
+          "check": "pretty_tests.blood:67",
+          "state": "met"
+        },
+        {
+          "text": "Перенос после {, [ и запятой и перед закрывающей скобкой, отступ 2 пробела на уровень, после двоеточия пробела нет; пустые {} и [] в одной строке",
+          "check": "pretty_tests.blood:29",
+          "state": "met"
+        },
+        {
+          "text": "Скобки, запятые и \\\" внутри строк не меняются; без пробелов вне строк исходный и развёрнутый тексты совпадают",
+          "check": "pretty_tests.blood:35",
+          "state": "met"
+        },
+        {
+          "text": ".ndjson и .jsonl не разворачиваются при любой длине строки",
+          "check": "pretty_tests.blood:67",
+          "state": "met"
+        },
+        {
+          "text": "Битый JSON (лишняя скобка, незакрытая строка, обрыв) открывается без ошибки, значащие байты не теряются",
+          "check": "pretty_tests.blood:47",
+          "state": "met"
+        },
+        {
+          "text": "Результат больше 256 MB: исходный вид и причина в pretty_error; 100 KB вложенных [ не блокируют сервер",
+          "check": "pretty_tests.blood:59",
+          "state": "met"
+        },
+        {
+          "text": "source=1 возвращает исходный текст в open, lines и search; два вида одного файла не подменяют друг друга в кеше",
+          "check": "pretty_tests.blood:88",
+          "state": "met"
+        },
+        {
+          "text": "open сообщает pretty: true для развёрнутого текста, для обычных файлов false",
+          "check": "pretty_tests.blood:88",
+          "state": "met"
+        },
+        {
+          "text": "Номера строк в open, lines и search относятся к показанному тексту",
+          "check": "pretty_tests.blood:114",
+          "state": "met"
+        },
+        {
+          "text": "Файл на диске не меняется",
+          "check": "pretty_tests.blood:88",
+          "state": "met"
+        },
+        {
+          "text": "Minified-версия orders.json открывается развёрнутой, страница из середины верна; время, память и поиск по папке замерены",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-1/measurements.md",
+          "state": "met"
+        },
+        {
+          "text": "docs/spec.md описывает новое поведение",
+          "check": "docs/spec.md",
+          "state": "met"
+        },
+        {
+          "text": "Поиск в открытом документе берёт документ того же вида (исходный или развёрнутый)",
+          "check": "pretty_tests.blood:128",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "pretty-2",
+      "domain": "pretty",
+      "layer": "web",
+      "epic": "viewer",
+      "title": "Кнопка «как в файле» и пометка «развёрнуто»",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "Кнопка рядом с raw возвращает исходный вид. В статусе — «развёрнуто» или причина, почему не развёрнуто. Номера строк в развёрнутом виде не совпадают с файлом. | API из pretty-1: source=1 в open, lines, md, search; open отдаёт pretty и pretty_error. rev у двух видов один, поэтому клиент сам передаёт source во все запросы и перечитывает строки при переключении. bytes в open — размер показанного текста, не файла.",
+      "acceptance": []
+    },
+    {
+      "id": "pretty-3",
+      "domain": "pretty",
+      "layer": "server",
+      "epic": "viewer",
+      "title": "Развернуть minified JS",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "Для js, mjs, cjs, условия включения как у JSON (*.min.js). Переносы после { } и ;, без переносов внутри for (…). Учесть строки, шаблоны с ${}, комментарии, regex против деления. Качество Prettier не цель. Проверить на настоящем *.min.js.",
+      "acceptance": []
+    },
+    {
+      "id": "nav-1",
+      "domain": "nav",
+      "layer": "web",
+      "epic": "viewer",
+      "title": "Ctrl+G: переход к строке",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/nav-2-match-step",
+      "note": "На 8 млн строк ползунком в нужную строку не попасть. С переносом ряд строки даёт поле at из /api/open. | Навигация объединена: nav-1, nav-2, nav-3 — одна ветка feat/nav-2-match-step, один мерж. Мержить строго после pretty-1. | И строго после search-2.",
+      "acceptance": [
+        {
+          "text": "Ctrl+G в коде открывает ввод номера строки; Enter показывает и выделяет строку, с переносом и без",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Номер больше числа строк — последняя строка; пустой ввод, 0 и не число не двигают просмотр",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Esc закрывает ввод без перехода; повтор на ту же строку после прокрутки работает",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Ctrl+G и NG используют одну функцию перехода",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "nav-2",
+      "domain": "nav",
+      "layer": "web",
+      "epic": "viewer",
+      "title": "Следующее и предыдущее совпадение в открытом файле",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/nav-2-match-step",
+      "note": "Сейчас поиск показывает только список фрагментов, до 500 совпадений (MAX_HITS, search.blood). | Навигация объединена: nav-1, nav-2, nav-3 — одна ветка feat/nav-2-match-step, один мерж. Мержить строго после pretty-1. | И строго после search-2.",
+      "acceptance": [
+        {
+          "text": "Следующее и предыдущее идут по каждому совпадению, даже если в строке их несколько",
+          "check": "near_tests.blood:20",
+          "state": "met"
+        },
+        {
+          "text": "В файле с более чем 500 совпадениями достижимо каждое",
+          "check": "near_tests.blood:41",
+          "state": "met"
+        },
+        {
+          "text": "После последнего идёт первое, перед первым — последнее; статус сообщает о переходе через край",
+          "check": "near_tests.blood:20",
+          "state": "met"
+        },
+        {
+          "text": "Первый шаг начинается от выбранной строки, а без неё — от верхней видимой",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs match",
+          "state": "met"
+        },
+        {
+          "text": "Учитываются Aa и «слово целиком»",
+          "check": "near_tests.blood:51",
+          "state": "met"
+        },
+        {
+          "text": "С переносом открывается ряд с совпадением, а не начало строки",
+          "check": "near_tests.blood:104",
+          "state": "met"
+        },
+        {
+          "text": "Нет совпадений: статус «Ничего не найдено», прокрутка не меняется; пустой запрос: курсор встаёт в поле поиска",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs match",
+          "state": "met"
+        },
+        {
+          "text": "Файл изменился на диске: переход идёт по новой версии",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs match",
+          "state": "met"
+        },
+        {
+          "text": "Путь вне папки: /api/find отвечает 404",
+          "check": "GET /api/find?p=../../etc/passwd -> 404",
+          "state": "met"
+        },
+        {
+          "text": "Совпадение дальше 4000 байт без переноса: открывается его строка, статус сообщает, что оно в скрытой части",
+          "check": "near_tests.blood:85",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "search-1",
+      "domain": "search",
+      "layer": "server",
+      "epic": "viewer",
+      "title": "Искать в уже открытом документе, не читая файл заново",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/search-1-open-doc",
+      "note": "search() открывает файл в свой пустой список docs, хотя он уже есть в State. Замер 2026-12-24 на 200 MB: поиск 390–480 мс, пик памяти 490 → 750 MB.",
+      "acceptance": [
+        {
+          "text": "Поиск в открытом неизменённом файле не читает его содержимое с диска",
+          "check": "search_tests.blood:63",
+          "state": "met"
+        },
+        {
+          "text": "Файл изменился после открытия: поиск возвращает совпадения из нового текста",
+          "check": "search_tests.blood:76",
+          "state": "met"
+        },
+        {
+          "text": "Ответ поиска для открытого и неоткрытого файла одинаков: фрагменты, номера строк, счётчик",
+          "check": "search_tests.blood:91",
+          "state": "met"
+        },
+        {
+          "text": "Поиск по проекту не меняет состав и порядок открытых документов",
+          "check": "search_tests.blood:112",
+          "state": "met"
+        },
+        {
+          "text": "Удалённый, двоичный, слишком большой файл и путь вне папки пропускаются без ошибки, даже если файл был открыт раньше",
+          "check": "search_tests.blood:127",
+          "state": "met"
+        },
+        {
+          "text": "200 MB: пик памяти при поиске в открытом файле не выше пика при открытии более чем на 5 %; поиск быстрее исходного минимум в 2 раза в обоих режимах регистра",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/search-1/bench.sh",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "search-2",
+      "domain": "search",
+      "layer": "server",
+      "epic": "viewer",
+      "title": "Показывать совпадения дальше 4000 байт строки",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/search-2-far-match",
+      "note": "Doc.html режет строку до MAX_SHOWN, поэтому дальнее совпадение попадает в счётчик, но во фрагменте его не видно. Найдено чтением кода, не воспроизводилось. | Ветка от feat/search-1-open-doc. Мержить строго после search-1. | Мержить строго после pretty-1.",
+      "acceptance": [
+        {
+          "text": "Совпадение дальше 4000 байт строки выделено во фрагменте; рядом текст с обеих сторон и число пропущенных байт",
+          "check": "search_tests.blood:163",
+          "state": "met"
+        },
+        {
+          "text": "Несколько совпадений в одной строке, близких и дальних: выделено каждое из счётчика; соседние отрезки не повторяют текст",
+          "check": "search_tests.blood:170",
+          "state": "met"
+        },
+        {
+          "text": "Совпадение на границе 4000 байт выделено целиком",
+          "check": "search_tests.blood:179",
+          "state": "met"
+        },
+        {
+          "text": "Многобайтовый текст не режется внутри символа; HTML в отрезках экранирован",
+          "check": "search_tests.blood:189",
+          "state": "met"
+        },
+        {
+          "text": "Строки, где все совпадения в первых 4000 байт, и строки контекста выглядят как раньше",
+          "check": "search_tests.blood:199",
+          "state": "met"
+        },
+        {
+          "text": "Цвета строк после длинной строки такие же, как в просмотре файла",
+          "check": "search_tests.blood:209",
+          "state": "met"
+        },
+        {
+          "text": "500 совпадений в одной строке 10 MB: ответ не больше 1 MB, время поиска не больше исходного +10 %",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/search-2/ab.py",
+          "state": "met"
+        },
+        {
+          "text": "docs/spec.md описывает новое поведение",
+          "check": "docs/spec.md:127",
+          "state": "met"
+        },
+        {
+          "text": "Doc.html, вызванный для просмотра с дальним совпадением, отдаёт прежние первые 4000 байт и пометку cut",
+          "check": "search_tests.blood:219",
+          "state": "met"
+        },
+        {
+          "text": "Страница из 5 строк на строке 120 MB отдаётся за <= 10 мс, вывод прежний",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/search-2/page.py",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "perf-1",
+      "domain": "perf",
+      "layer": "server",
+      "epic": "viewer",
+      "title": "Замерить и ускорить перенос очень длинной строки",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/perf-1-long-line",
+      "note": "Гипотеза: Doc.wrapped на каждую страницу заново режет всю строку через breaks. Сначала замер на JSON в одну строку, правка — только если подтвердится. | Мержить строго после search-1.",
+      "acceptance": [
+        {
+          "text": "Страница из начала, середины и конца строки 20 МБ (ASCII и кириллица) приходит за ≤ 10 мс, медиана 7 запросов, релизная сборка",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/perf-1/bench.txt",
+          "state": "met"
+        },
+        {
+          "text": "Ответы /api/lines до и после правки совпадают на шести файлах замера в трёх местах",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/perf-1/bench.txt",
+          "state": "met"
+        },
+        {
+          "text": "У строки длиннее 64 КБ (отступ, табы, кириллица, CRLF) любая страница равна срезу полного вывода, текст не теряется",
+          "check": "wrap_tests.blood:77",
+          "state": "met"
+        },
+        {
+          "text": "После смены ширины границы рядов соответствуют новой ширине",
+          "check": "wrap_tests.blood:77",
+          "state": "met"
+        },
+        {
+          "text": "Строка сразу после длинной сохраняет верные номер и цвет",
+          "check": "wrap_tests.blood:104",
+          "state": "met"
+        },
+        {
+          "text": "Строки до 64 КБ режутся как раньше: прежние тесты wrap_tests.blood проходят без правок",
+          "check": "wrap_tests.blood:1",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "nav-3",
+      "domain": "nav",
+      "layer": "web",
+      "epic": "viewer",
+      "title": "Vim-motions в просмотре кода и Markdown",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/nav-2-match-step",
+      "note": "Просмотр без редактирования, поэтому только движение. Предлагаемый объём: j/k, Ctrl+d/Ctrl+u, Ctrl+f/Ctrl+b, gg/G, счётчик (10j, 1500G), / — поиск в файле, n/N — совпадения. Клавиши не работают в полях ввода и открытых диалогах. Развилки, решить до кода: 1) только скролл или курсор на строке (от него зависят w/b/e, 0/$, V и y); 2) всегда или настройкой в prefs; 3) Ctrl+f и Ctrl+b уже заняты: поиск в файле и панель файлов. n/N опираются на nav-2; NG и nav-1 используют один переход к строке. В виртуальном списке идти через goTo и ряды: с переносом строка занимает несколько рядов. | Навигация объединена: nav-1, nav-2, nav-3 — одна ветка feat/nav-2-match-step, один мерж. Мержить строго после pretty-1. | И строго после search-2.",
+      "acceptance": [
+        {
+          "text": "j/k: код — на один ряд, Markdown — на строку текста; 10j — на 10",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Ctrl+d/Ctrl+u — на пол-экрана; закладка и исходник страницы не открываются",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "gg/G — начало и конец, в том числе при сжатой высоте списка",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "1500G и 1500gg в коде показывают и выделяют строку 1500, с переносом и без; повтор после прокрутки работает",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Номер больше числа строк — последняя строка; в Markdown NG ничего не делает",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "/ в коде ставит курсор в поиск по файлу",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "В полях ввода и открытых диалогах клавиши не действуют",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Ctrl+F, Ctrl+B, Ctrl+P, Ctrl+O и , работают как раньше",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs rest",
+          "state": "met"
+        },
+        {
+          "text": "Клавиши работают в русской раскладке",
+          "check": "web/motions.test.mjs:30",
+          "state": "met"
+        },
+        {
+          "text": "Неизвестная клавиша, Esc и смена файла сбрасывают счётчик и начатое g",
+          "check": "web/motions.test.mjs:36",
+          "state": "met"
+        },
+        {
+          "text": "Клавиши описаны в README.md, assets.blood совпадает с web/",
+          "check": "python3 scripts/assets.py && git diff --exit-code assets.blood",
+          "state": "met"
+        },
+        {
+          "text": "n/N ведут к тем же совпадениям, что F3 / Shift+F3",
+          "check": "node /home/potato/.local/state/orchestration/paper-viewer/nav-2/browser-check.mjs match",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "settings-1",
+      "domain": "settings",
+      "layer": "web",
+      "epic": "",
+      "title": "Размер для каждого шрифта; окно настроек вмещает содержимое",
+      "status": "done",
+      "blocked_by": [],
+      "branch": "feat/settings-font-sizes",
+      "note": "Два бага и настройка. 1) Ряд кнопок лежал в <label>, поэтому ховер и клик уходили первой кнопке. 2) Образец шрифта в одну строку растягивал окно. 3) У каждого шрифта свой размер в px: uiFontSize, fontSize, headingFontSize (h1), monoFontSize; числовое поле с − и +. codeScale пересчитывается в readPrefs. При слиянии: assets.blood не разбирать руками, а пересобрать scripts/assets.py; в docs/api.md строку с codeScale заменить на новые ключи.",
+      "acceptance": [
+        {
+          "text": "Ховер и клик действуют только на кнопку под указателем",
+          "check": "web/settings.mjs, Group; headless Chromium: под указателем одна кнопка с :hover (проверен ховер, клик отдельно не проверялся)",
+          "state": "met"
+        },
+        {
+          "text": "Содержимое не шире окна настроек при размерах до 24 px интерфейса и 40 px кода",
+          "check": "web/app.css, .settings form и .line; headless Chromium: ширина 703, содержимое 703",
+          "state": "met"
+        },
+        {
+          "text": "У каждого шрифта числовое поле с − и +, ввод ограничен пределами, Enter не закрывает настройки",
+          "check": "web/fonts.mjs, Size; headless Chromium: 999 → 40, 1 → 8, окно открыто",
+          "state": "met"
+        },
+        {
+          "text": "Старый codeScale пересчитывается в px один раз",
+          "check": "web/theme.test.mjs: sizes relative to the text become pixels, once",
+          "state": "met"
+        },
+        {
+          "text": "Gates проходят",
+          "check": "blood check; blood test 67/67; node --test 58/58 на содержимом коммита 6919958",
+          "state": "met"
+        }
+      ]
+    },
+    {
+      "id": "search-3",
+      "domain": "search",
+      "layer": "server",
+      "epic": "",
+      "title": "Просмотр без переноса не показывает совпадение дальше 4000 байт строки",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "docs.blood Doc.html: просмотр режет строку до MAX_SHOWN. После клика по фрагменту строка открывается, но дальнее совпадение не видно; с prefs.wrap видно. Найдено чтением кода в search-2, D3.",
+      "acceptance": []
+    },
+    {
+      "id": "perf-2",
+      "domain": "perf",
+      "layer": "server",
+      "epic": "",
+      "title": "Уменьшить память: один открытый документ, без лишних копий текста",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "Решение пользователя 2026-12-25: держать в памяти только последний открытый документ. 1) OPEN_DOCS (docs.blood) 6 → 1; прежний документ освобождать до чтения нового, иначе в пике лежат оба. Вторая вкладка с другим файлом перечитывает его при каждом переключении: ~0,3 с на 200 MB, принято. 2) read_doc держит прочитанные байты и копию от from_utf8_lossy: для верного UTF-8 забирать буфер через Vec.into_str без копии, для битого оставить прежний путь. 3) find_in без учёта регистра копирует весь текст: искать частями с перекрытием, учесть границы частей, целое слово и кириллицу в fold. Замер search-1 на 200 MB: RSS 296 MB, пик открытия и поиска 491–493 MB; расчётная цель пика ~300 MB. Тест search_tests.blood «a search leaves the open documents as they were» открывает 6 документов, его поправить. Скрипт замера: /home/potato/.local/state/orchestration/paper-viewer/search-1/bench.sh | Дополнение 2026-12-25: предел станет равен числу панелей, когда появится сплит (nav-5); сделать его константой в одном месте, логику не завязывать на ровно один документ. Переключение вкладок с разными файлами уйдёт с общим состоянием (nav-4).",
+      "acceptance": []
+    },
+    {
+      "id": "nav-4",
+      "domain": "nav",
+      "layer": "server",
+      "epic": "",
+      "title": "Общее состояние на сервере: папка, файлы и сплит одни для всех вкладок",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "Решение пользователя 2026-12-25: веб-часть привязана к серверу, а не к папке; папку можно менять по ходу работы, все вкладки показывают одно и то же. Отменяет «место вкладки хранится в state.mjs и history.state» (docs/spec.md, раздел об архитектуре; коммит 3a712c6). Сервер хранит текущую папку, список панелей (1 или 2) и файл каждой; отдаёт их и принимает смену. Об изменении сообщает поток /api/events: его держит только видимая вкладка, скрытая получает состояние при возврате. Основа для сохранения между запусками — state.json (memory.blood). Развилки до кода: 1) прокрутка и поиск общие или свои у вкладки (предложение: свои); 2) папка одна на всё или своя у панели; 3) что делает адрес /?root=&p= при уже открытом состоянии: меняет его для всех вкладок; 4) кнопки «назад» и «вперёд» браузера. | Уточнение пользователя 2026-12-25, важнее развилок выше. Решено: прокрутка и поиск свои у вкладки; папка одна на редактор и общая для панелей; другой проект открывается в отдельном редакторе — своём сервере, порт выбирается сам, без --port. Поведение paper ПУТЬ без --port: пройти порты от FIRST_PORT; наш сервер с той же папкой → открыть файл в нём; наш с другой папкой или чужая программа → следующий порт; свободный порт → новый редактор. Для этого /api/who должен сообщать и папку (сейчас только имя, main.blood route 18). Смена папки в диалоге меняет её в этом же редакторе. Открыто: а) «назад» в браузере открывает прошлый файл для всех вкладок — предложение, пользователь не подтвердил; б) когда завершать дополнительный редактор: сервер без systemd сейчас не засыпает (live.blood, sleeps), а скрытая вкладка не держит /api/events, поэтому по простою нельзя отличить закрытую вкладку от скрытой; в) одновременная запись state.json из нескольких серверов: read_memory и запись файла целиком теряют чужие правки, а state.json.new у них общий (memory.blood).",
+      "acceptance": []
+    },
+    {
+      "id": "nav-5",
+      "domain": "nav",
+      "layer": "web",
+      "epic": "",
+      "title": "Сплит: два файла рядом, вкладки следуют состоянию сервера",
+      "status": "todo",
+      "blocked_by": [
+        "nav-4",
+        "perf-2"
+      ],
+      "note": "Решение пользователя 2026-12-25: сплит вместо разных файлов в разных вкладках. Две панели рядом, у каждой свой файл и прокрутка. Вкладка берёт папку, файлы и сплит с сервера и обновляется по /api/events. Поднять предел открытых документов из perf-2 до числа панелей (2), иначе прокрутка двух панелей перечитывает файлы на каждой странице. Навигация nav-1, nav-2, nav-3 должна работать в активной панели.",
+      "acceptance": []
+    },
+    {
+      "id": "search-4",
+      "domain": "search",
+      "layer": "server",
+      "epic": "",
+      "title": "Индекс блоков файла и раскраска дальних фрагментов поиска по нему",
+      "status": "todo",
+      "blocked_by": [],
+      "note": "Один проход по байтам: скобки, литералы, комментарии, шаблоны, regex. Языки: JSON, CSS, JS; правила таблицей, TypeScript - после сверки с компилятором. Плоский массив блоков от 256 байт (позиции u32, ссылка на родителя) плюс состояние каждые 64 KB. Живёт в Doc, строится при первой необходимости. Заменяет раскраску в row_pieces (search.blood): сейчас 500 строк по 100 KB дают 0,7 с вместо 0,16. Прототип и замеры 2026-12-25: /home/potato/.local/state/orchestration/paper-viewer/search-2/index-probe (600-1000 MB/s, индекс 0,7-8 % текста, JS совпал с TypeScript на 8 файлах). Известно: прототип не включает флаги regex; CSS с другим парсером не сверялся. Ветка после мержа search-2.",
+      "acceptance": [
+        {
+          "text": "Границы литералов, regex и тел функций JS совпадают с компилятором TypeScript на наборе настоящих файлов",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "Цвет дальнего фрагмента верный на любой глубине строки, в том числе внутри литерала, комментария и шаблона",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "Индекс больше предела (16 MB) или с несошедшимися скобками отбрасывается, раскраска идёт прежним путём",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "Файл из вложенных скобок не занимает память сверх предела",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "Файл изменился: индекс строится заново",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "Язык без правил раскрашивается как раньше",
+          "check": null,
+          "state": "open"
+        },
+        {
+          "text": "500 строк по 100 KB с дальним совпадением: время поиска замерено до и после, после - меньше",
+          "check": null,
+          "state": "open"
+        }
+      ]
+    },
+    {
+      "id": "search-5",
+      "domain": "search",
+      "layer": "server",
+      "epic": "",
+      "title": "Просмотр берёт состояние раскраски из индекса блоков",
+      "status": "todo",
+      "blocked_by": [
+        "search-4"
+      ],
+      "note": "Три места: прыжок дальше 32 MB (MAX_CATCH_UP, docs.blood), цвет после 64 KB строки с переносом (COLORED, wrap.blood), строки после строки длиннее 4000 байт (MAX_SHOWN, state_at). Языки без правил остаются на контрольных точках. Нужен тест: раскраска с начала и с середины совпадает.",
+      "acceptance": []
+    },
+    {
+      "id": "search-6",
+      "domain": "search",
+      "layer": "server",
+      "epic": "",
+      "title": "Путь к совпадению над фрагментом поиска",
+      "status": "todo",
+      "blocked_by": [
+        "search-4"
+      ],
+      "note": "По индексу блоков: JSON - путь по ключам, CSS - селектор, JS - имена функций и классов (эвристика, точность проверить на настоящих файлах). Нужны поле в ответе /api/search и место в интерфейсе: вид согласовать с пользователем.",
+      "acceptance": []
+    }
+  ]
+}
