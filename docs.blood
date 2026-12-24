@@ -90,21 +90,24 @@ pub fn shown(line: str) -> str {
 
 /// Lines `from..to` as HTML; `hits[i]` marks matches on line `from + i` when present.
 pub fn Doc.html(mut d: Doc, from: u64, to: u64, hits: Vec<Vec<Hit>>) -> Vec<str> {
-    d.prepare()
     let lx = d.state_at(from)
+    let rows: Vec<str> = []
+    for i in from..to { rows.push(d.row(i, mut lx, if i - from < hits.len() { hits[i - from] } else { [] })) }
+    rows
+}
+
+/// The shown part of line `i` as HTML; `lx` goes on to the start of the next line.
+pub fn Doc.row(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
+    d.prepare()
     let spans: Vec<syntax.Span> = []
     let tokens: Vec<Token> = []
-    let rows: Vec<str> = []
-    for i in from..to {
-        let full = d.line(i)
-        let line = shown(full)
-        lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
-        let out = std.bytes.Bytes.with_capacity(line.len() * 2)
-        if i - from < hits.len() { push_line(mut out, line, tokens, hits[i - from]) } else { push_line(mut out, line, tokens, []) }
-        if full.len() > line.len() { out.push_str("<span class=\"cut\"> … ${full.len() - line.len()} bytes</span>") }
-        rows.push(out.to_str() ?? "")
-    }
-    rows
+    let full = d.line(i)
+    let line = shown(full)
+    lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+    let out = std.bytes.Bytes.with_capacity(line.len() * 2)
+    push_line(mut out, line, tokens, hits)
+    if full.len() > line.len() { out.push_str("<span class=\"cut\"> … ${full.len() - line.len()} bytes</span>") }
+    out.to_str() ?? ""
 }
 
 /// The path of `rel` when it is a file inside `root`, following links.

@@ -148,3 +148,75 @@ test "files that cannot be shown are passed over, open before or not" {
         }
     }
 }
+
+fn exact(needle: str) -> Query { Query { needle: needle.clone(), case_sensitive: true, word: false } }
+
+/// The rows of the only hunk that a search for `needle` gives, and how many matches were counted.
+fn rows_for(mut d: Doc, needle: str) -> (Vec<str>, u64) {
+    let (hunks, count) = find_in(mut d, exact(needle), 500)
+    assert hunks.len() == 1
+    (hunks[0].rows.clone(), count)
+}
+
+fn times(text: str, part: str) -> u64 { text.split(part).len() - 1 }
+
+test "a match far into a line is shown with the text around it" {
+    let d = doc("a.txt", "${"x".repeat(5000)}needle${"y".repeat(1000)}\r\n")
+    let (rows, count) = rows_for(mut d, "needle")
+    assert count == 1
+    assert rows[0] == "<span class=\"cut\">… 4920 bytes </span>${"x".repeat(80)}<mark>needle</mark>${"y".repeat(80)}<span class=\"cut\"> … 920 bytes</span>"
+}
+
+test "every match of a long line is marked, and no text comes twice" {
+    let d = doc("a.txt", "ab needle${"-".repeat(100)}needle needle${"x".repeat(9000)}needle")
+    let (rows, count) = rows_for(mut d, "needle")
+    assert count == 4
+    assert times(rows[0], "<mark>needle</mark>") == 4
+    // The first three are near each other and share a piece.
+    assert rows[0] == "ab <mark>needle</mark>${"-".repeat(100)}<mark>needle</mark> <mark>needle</mark>${"x".repeat(80)}<span class=\"cut\">… 8840 bytes </span>${"x".repeat(80)}<mark>needle</mark>"
+}
+
+test "a match across the end of the shown part is marked whole" {
+    let across = doc("a.txt", "${"x".repeat(3997)}needle${"y".repeat(500)}")
+    let (rows, _) = rows_for(mut across, "needle")
+    assert rows[0].contains("<mark>needle</mark>")
+    // One that ends right there is still shown from the start of the line.
+    let before = doc("a.txt", "${"x".repeat(3994)}needle${"y".repeat(500)}")
+    let (whole, _) = rows_for(mut before, "needle")
+    assert whole[0] == "${"x".repeat(3994)}<mark>needle</mark><span class=\"cut\"> … 500 bytes</span>"
+}
+
+test "pieces keep characters whole and escape the text" {
+    for shift in 0..4 {
+        let d = doc("a.txt", "${"x".repeat(shift)}${"я€😀".repeat(700)}<b>&игла</b>${"😀€я".repeat(700)}")
+        let (rows, count) = rows_for(mut d, "игла")
+        assert count == 1
+        assert rows[0].contains("&lt;b&gt;&amp;<mark>игла</mark>&lt;/b&gt;")
+        assert !rows[0].contains("\u{fffd}")
+    }
+}
+
+test "lines with matches in the shown part and lines around stay as they were" {
+    let long = "z".repeat(5000)
+    let d = doc("a.txt", "$long\nneedle$long\n$long\n")
+    let (rows, _) = rows_for(mut d, "needle")
+    let cut = "<span class=\"cut\"> … 1000 bytes</span>"
+    assert rows[0] == "${"z".repeat(4000)}$cut"
+    assert rows[1] == "<mark>needle</mark>${"z".repeat(3994)}<span class=\"cut\"> … 1006 bytes</span>"
+    assert rows[2] == rows[0]
+}
+
+test "colors after a line in pieces are those of the page" {
+    // A string opens past the shown part: the page does not know of it, so the excerpt must not either.
+    let text = "x = 1${" ".repeat(5000)}needle = \"\"\"\nif x: pass\n"
+    let d = doc("a.py", text)
+    let (rows, _) = rows_for(mut d, "needle")
+    let page = doc("a.py", text)
+    assert rows[1] == page.html(1, 2, [])[0]
+    assert rows[0].contains("t-string")
+}
+
+test "a page shows the start of the line even when a match is further on" {
+    let d = doc("a.txt", "${"x".repeat(5000)}needle")
+    assert d.html(0, 1, [[Hit { start: 5000, end: 5006 }]])[0] == "${"x".repeat(4000)}<span class=\"cut\"> … 1006 bytes</span>"
+}
