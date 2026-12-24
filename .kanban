@@ -7,8 +7,8 @@ repos:
   paper:
     path: ~/code/paper-md-blood
     integration_branch: main
-    gates: ["~/.blood/bin/blood check", "~/.blood/bin/blood test", "node --test web/*.test.mjs"]
-    regression: ["~/.blood/bin/blood check", "~/.blood/bin/blood test", "node --test web/*.test.mjs"]
+    gates: ["just verify"]
+    regression: ["just verify"]
 fields:
   layer: { default: "", choices: ["", server, web, docs] }
   epic: { default: "" }
