@@ -39,7 +39,24 @@ pub fn fold(mut b: std.bytes.Bytes) {
     let n = b.len()
     let s = b.slice_mut(0, n)
     let i: u64 = 0
-    while i < n {
+    while i + 32 <= n {
+        let v = std.simd.u8x32.load_slice(s, i)
+        // All capital Russian letters, and some small ones, begin with this byte. Text without it goes 32 bytes at a time.
+        if std.simd.boolx32.any(std.simd.u8x32.in_range(v, 0xD0, 0xD0)) { i = fold_bytes(mut s, i, i + 32); continue }
+        let up = std.simd.u8x32.in_range(v, 'A', 'Z')
+        if std.simd.boolx32.any(up) {
+            std.simd.u8x32.store_slice(std.simd.u8x32.wrapping_add(v, std.simd.boolx32.select_u8(up, 32, 0)), mut s, i)
+        }
+        i += 32
+    }
+    let _ = fold_bytes(mut s, i, n)
+}
+
+/// `fold` for the letters that start in `from..to`; returns where the next one starts.
+pub fn fold_bytes(mut s: [u8], from: u64, to: u64) -> u64 {
+    let n = s.len()
+    let i = from
+    while i < to {
         let c = s[i]
         if c >= 'A' && c <= 'Z' { s[i] = c + 32 }
         if c == 0xD0 && i + 1 < n {
@@ -51,6 +68,7 @@ pub fn fold(mut b: std.bytes.Bytes) {
         }
         i += 1
     }
+    i
 }
 
 /// A byte range of a line to mark as found.

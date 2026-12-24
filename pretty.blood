@@ -23,6 +23,8 @@ pub fn looks_minified(path: str, text: str) -> bool {
     let at = std.bytes.find_byte(bytes, 0, n, '\n')
     while at < n {
         breaks += 1
+        // Enough lines already, whatever follows: most files are told by their first part.
+        if breaks * LONG_LINE >= n { return false }
         at = std.bytes.find_byte(bytes, at + 1, n, '\n')
     }
     let lines = if n > 0 && bytes[n - 1] != '\n' { breaks + 1 } else { breaks }

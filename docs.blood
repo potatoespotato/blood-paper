@@ -211,14 +211,16 @@ pub fn read_doc(move t: Target, rules: Rules) -> Doc needs { std.sys.Fs } fails 
 
 /// The text of a file of `len` bytes. A zero byte near the start means a binary file, and no more of it is read.
 pub fn read_text(full: str, len: u64) -> str needs { std.sys.Fs } fails { OpenError } {
-    let bytes = try {
-        if len > HEAD {
+    if len > HEAD {
+        let bytes = try {
             let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(full), std.sys.OpenHow.Read)?
             defer std.sys.Fs.close_quiet(move fd)
             if is_binary(std.sys.Fs.read_exact_at(fd, 0, HEAD)?) { fail OpenError.Binary }
-        }
-        std.sys.Fs.read(full)?
-    } catch { std.sys.IoError { .. } => fail OpenError.Missing, _ => ? }
+            std.sys.Fs.read_regular_bounded_fd(fd, MAX_FILE)?
+        } catch { std.sys.IoError { .. } => fail OpenError.Missing, _ => ? }
+        return std.text.from_utf8_lossy(bytes)
+    }
+    let bytes = try { std.sys.Fs.read(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
     if is_binary(bytes) { fail OpenError.Binary }
     std.text.from_utf8_lossy(bytes)
 }
