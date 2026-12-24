@@ -18,11 +18,17 @@ effect(() => {
   form.here.value = Boolean(at.p);
 });
 
-function submit() {
+/** What the form asks for, null while it is blank. */
+export function asked() {
   const q = form.q.value;
-  if (!q.trim()) return;
+  return q.trim() ? { q, ...(form.case.value && { case: true }), ...(form.word.value && { word: true }) } : null;
+}
+
+function submit() {
+  const query = asked();
+  if (!query) return;
   const here = form.here.value && (shown.value.path ?? shown.value.query?.p);
-  go({ q, ...(form.case.value && { case: true }), ...(form.word.value && { word: true }), ...(here && { p: here }) });
+  go({ ...query, ...(here && { p: here }) });
 }
 
 /** Puts the cursor into the search field, for one file or for all. */
@@ -32,7 +38,8 @@ export function focusSearch(here) {
   input.select();
 }
 
-export function SearchForm() {
+/** `step(back)` goes to the next match in the open file, or to the one before. */
+export function SearchForm({ step }) {
   const option = (key, label, title) => html`
     <button class="btn" type="button" title=${title} aria-pressed=${String(form[key].value)}
       onClick=${() => { form[key].value = !form[key].value; if (untracked(() => shown.value.query)) submit(); }}>${label}</button>`;
@@ -43,6 +50,8 @@ export function SearchForm() {
       ${option('case', 'Aa', 'Учитывать регистр')}
       ${option('word', 'W', 'Слово целиком')}
       ${option('here', 'в файле', 'Только этот файл (Ctrl+F)')}
+      <button class="btn" type="button" title="Предыдущее совпадение в файле (Shift+F3)" aria-label="Предыдущее совпадение" disabled=${!shown.value.coded} onClick=${() => step(true)}>↑</button>
+      <button class="btn" type="button" title="Следующее совпадение в файле (F3)" aria-label="Следующее совпадение" disabled=${!shown.value.coded} onClick=${() => step(false)}>↓</button>
     </form>`;
 }
 

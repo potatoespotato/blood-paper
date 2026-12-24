@@ -18,17 +18,28 @@ pub struct Query { pub needle: str, pub case_sensitive: bool, pub word: bool }
 
 priv fn word_byte(s: [u8], i: u64) -> bool { i < s.len() && is_word(s[i]) }
 
-/// Every match as an offset into `hay`, which is folded already when case is ignored.
+/// The first match in `hay` from `from` on, or the length of `hay`. Both are folded already when case is ignored.
+priv fn next_match(hay: [u8], needle: [u8], word: bool, from: u64) -> u64 {
+    let n = hay.len()
+    let at = from
+    while at < n {
+        let i = std.bytes.find(hay, at, n, needle)
+        if i >= n { break }
+        let end = i + needle.len()
+        if !word || !((i > 0 && word_byte(hay, i - 1)) || word_byte(hay, end)) { return i }
+        at = i + 1
+    }
+    n
+}
+
+/// Every match as an offset into `hay`.
 priv fn offsets(hay: [u8], needle: [u8], word: bool, limit: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let n = hay.len()
-    let at: u64 = 0
+    let at = next_match(hay, needle, word, 0)
     while at < n && out.len() < limit {
-        let i = std.bytes.find(hay, at, n, needle)
-        if i >= n { break }
-        at = i + needle.len()
-        if word && ((i > 0 && word_byte(hay, i - 1)) || word_byte(hay, at)) { at = i + 1; continue }
-        out.push(i)
+        out.push(at)
+        at = next_match(hay, needle, word, at + needle.len())
     }
     out
 }

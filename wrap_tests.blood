@@ -32,13 +32,13 @@ test "rows know their lines and lose no text" {
     let d = Doc.new("a.ts", "1", lang_of("a.ts"), [], text.clone())
     d.wrap_to(20)
     let rows = d.tops[d.lines()]
-    let all = d.wrapped(0, rows)
+    let all = d.wrapped(0, rows, Query.none())
     assert all.nums == [1, 2, 2, 3, 4]
     assert d.line_of(2) == 1 && d.line_of(3) == 2 && d.tops[2] == 3
     // The color of the string goes on in its second row.
     assert all.rows[2].starts_with("<span class=\"t-string\">")
     for from in 0..rows {
-        let part = d.wrapped(from, from + 1)
+        let part = d.wrapped(from, from + 1, Query.none())
         assert part.rows[0] == all.rows[from]
         assert part.cont == (from == 2)
     }
@@ -51,8 +51,8 @@ test "a line past the display limit is whole when wrapped" {
     d.wrap_to(100)
     let rows = d.tops[d.lines()]
     assert rows > 900
-    assert d.wrapped(rows - 1, rows).nums == [2]
+    assert d.wrapped(rows - 1, rows, Query.none()).nums == [2]
     let size: u64 = 0
-    for r in d.wrapped(0, rows - 1).rows { for i in 0..r.len() { if r.byte(i) == ' ' { size += 1 } } }
+    for r in d.wrapped(0, rows - 1, Query.none()).rows { for i in 0..r.len() { if r.byte(i) == ' ' { size += 1 } } }
     assert size >= 30_000
 }

@@ -89,8 +89,8 @@ pub fn Doc.line_of(d: Doc, row: u64) -> u64 {
     low
 }
 
-/// Rows `from..to` of the document wrapped by `wrap_to`.
-pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
+/// Rows `from..to` of the document wrapped by `wrap_to`, with the matches of `q` marked.
+pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
     let out = Wrapped { rows: [], nums: [], cont: false }
     if from >= to { return out }
     d.prepare()
@@ -112,6 +112,9 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
             lex_skip(mut lx, d.grammar[0], shown(line), mut spans, mut scratch)
         }
         let pad = breaks(line, d.wrap, mut cuts)
+        let first = if from > d.tops[i] { cuts[from - d.tops[i] - 1] } else { 0 }
+        let last = if to < d.tops[i + 1] { cuts[to - d.tops[i] - 1] } else { line.len() }
+        let hits = d.hits_on(q, i, first, last)
         let t: u64 = 0
         for k in 0..cuts.len() + 1 {
             let row = d.tops[i] + k
@@ -128,7 +131,7 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
             }
             let html = std.bytes.Bytes.with_capacity((b - a) * 2)
             if k > 0 && pad > 0 { html.push_str("<i class=\"pad\" style=\"--n:$pad\"></i>") }
-            push_line(mut html, line[a..b].clone(), own, [])
+            push_line(mut html, line[a..b].clone(), own, hits_within(hits, a, b))
             out.rows.push(html.to_str() ?? "")
             out.nums.push(i + 1)
         }

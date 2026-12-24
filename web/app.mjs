@@ -2,13 +2,15 @@ import { html, effect, render, signal } from './preact.mjs';
 import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
 import { Folders } from './folders.mjs';
+import { GoToLine } from './goto.mjs';
+import { motionReader } from './motions.mjs';
 import { Picker } from './picker.mjs';
 import { SearchForm, focusSearch } from './search.mjs';
 import { Settings } from './settings.mjs';
-import { filesOpen, firstPlace, folders, foldersOpen, load, picker, place, prefs, rawUrl, settingsOpen, shown, status, toc } from './state.mjs';
+import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
 import { Files, focusFilter } from './tree.mjs';
-import { PageBar, View, codeOnScreen, isSheet, start } from './view.mjs';
+import { PageBar, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
 
 function Top() {
   const { path, query } = shown.value;
@@ -17,7 +19,7 @@ function Top() {
     <header class="top">
       <button class="btn" title="Файлы (Ctrl+B)" onClick=${toggleFiles}>files</button>
       <span class="crumb">${where}</span>
-      <${SearchForm} />
+      <${SearchForm} step=${stepMatch} />
       <${PageBar} />
       ${path && html`<a class="btn" target="_blank" rel="noopener" href=${rawUrl(path)}>raw</a>`}
       <button class="btn" title="Настройки (,)" onClick=${openSettings}>prefs</button>
@@ -45,17 +47,26 @@ const App = () => html`
   <${Status} />
   ${foldersOpen.value && html`<${Folders} />`}
   ${settingsOpen.value && html`<${Settings} />`}
+  ${lineOpen.value && html`<${GoToLine} go=${goToLine} />`}
   ${picker.value && html`<${Picker} ...${picker.value} />`}`;
 
 const toggleFiles = () => { filesOpen.value = !filesOpen.value; };
 const openFolders = () => { foldersOpen.value = true; };
 const openSettings = () => { settingsOpen.value = true; };
 
+const motions = motionReader();
+effect(() => { place.value; motions.reset(); });
+
 addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]')) return;
   const ctrl = event.ctrlKey || event.metaKey;
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(event.target.tagName);
+  if (typing) motions.reset();
+  const motion = typing ? null : motions.read(event);
   const act = (() => {
+    if (motion) return motionAct(motion);
+    if (event.key === 'F3' && !ctrl && !event.altKey) return codeOnScreen() ? () => stepMatch(event.shiftKey) : null;
+    if (ctrl && event.code === 'KeyG' && !event.shiftKey) return codeOnScreen() ? () => { lineOpen.value = true; } : null;
     if (ctrl && event.code === 'KeyF') {
       // Prose is wholly in the page, so the browser's own search works there.
       if (event.shiftKey) return () => focusSearch(false);
