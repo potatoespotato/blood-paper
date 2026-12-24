@@ -60,6 +60,10 @@ priv fn number(req: http.Request, name: str) -> u64 { std.num.parse_u64(param(re
 /// Whether the text is wanted as it is in the file, not laid out.
 priv fn as_source(req: http.Request) -> bool { param(req, "source") == "1" }
 
+priv fn query_of(req: http.Request) -> Query {
+    Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1", source: as_source(req) }
+}
+
 /// The folder a request is about, without links; empty when there is none.
 priv fn root_of(req: http.Request) -> str needs { std.sys.Fs } { open_root(param(req, "root")) }
 
@@ -133,6 +137,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
         b.add(.Post, "/api/state", 16)?
         b.add(.Get, "/api/dirs", 17)?
         b.add(.Get, "/api/who", 18)?
+        b.add(.Get, "/api/find", 19)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -150,10 +155,10 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 http.Response.json(200, Files { root: root.clone(), files: s.files.clone() })
             } } },
             4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
-            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
+            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             7 => st.with { mut s => {
-                let q = Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1", source: as_source(req) }
+                let q = query_of(req)
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
@@ -177,6 +182,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             16 => st.with { mut _s => save_visit(req, state) },
             17 => list_dirs(typed_path(param(req, "p"), home)),
             18 => http.Response.bytes(200, std.bytes.of_str(WHO)).with_content_type("text/plain"),
+            19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")
@@ -227,20 +233,31 @@ priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rule
     })
 }
 
-priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
-    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
+/// The match next to byte `at` of line `line`.
+priv fn find(mut s: State, root: str, path: str, q: Query, line: u64, at: u64, back: bool, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
+    let last = s.docs.len() - 1
+    if wrap > 0 { s.docs[last].wrap_to(wrap) }
+    http.Response.json(200, near(s.docs[last], q, line, at, back, wrap))
+}
+
+/// Lines, or rows with `wrap`, as HTML; the matches of `q` are marked.
+priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 {
         s.docs[last].wrap_to(wrap)
         let total = s.docs[last].tops[s.docs[last].lines()]
         let start = std.num.min(from, total)
-        let w = s.docs[last].wrapped(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start))
+        let w = s.docs[last].wrapped(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start), q)
         return http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows: w.rows, nums: w.nums, cont: w.cont })
     }
     let lines = s.docs[last].lines()
     let start = std.num.min(from, lines)
     let end = start + std.num.min(std.num.min(count, MAX_COUNT), lines - start)
-    let rows: Vec<str> = if end > start { s.docs[last].html(start, end, []) } else { [] }
+    let hits: Vec<Vec<Hit>> = []
+    if !q.blank() { for i in start..end { hits.push(s.docs[last].hits_on(q, i, 0, MAX_SHOWN)) } }
+    let rows: Vec<str> = if end > start { s.docs[last].html(start, end, hits) } else { [] }
     http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows, nums: [], cont: false })
 }
 

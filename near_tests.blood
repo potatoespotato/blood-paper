@@ -1,0 +1,134 @@
+namespace paper
+
+fn text_doc(text: str) -> Doc { Doc.new("a.txt", "1", lang_of("a.txt"), [], text.clone()) }
+
+/// Every match from the start until the search comes around, as line and byte.
+fn walk_all(d: Doc, q: Query, back: bool) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let line = if back { d.lines() } else { 0 }
+    let at: u64 = 0
+    loop {
+        let m = near(d, q, line, at, back, 0)
+        if !m.found || m.around { break }
+        out.push((m.line, m.start))
+        line = m.line
+        at = if back { m.start } else { m.end }
+    }
+    out
+}
+
+test "a step visits every match, both ways, and comes around" {
+    let d = text_doc("ab ab\n-\nab\n")
+    assert walk_all(d, exact("ab"), false) == [(0, 0), (0, 3), (2, 0)]
+    assert walk_all(d, exact("ab"), true) == [(2, 0), (0, 3), (0, 0)]
+    let next = near(d, exact("ab"), 2, 2, false, 0)
+    assert next.around && next.line == 0 && next.start == 0
+    let before = near(d, exact("ab"), 0, 0, true, 0)
+    assert before.around && before.line == 2
+    // A line that is no longer there is past the end.
+    assert near(d, exact("ab"), 900, 0, false, 0).line == 0
+    assert near(d, exact("ab"), 900, 0, true, 0).line == 2
+}
+
+test "matches that overlap are the same ones both ways" {
+    let d = text_doc("aaaaa\n")
+    assert walk_all(d, exact("aa"), false) == [(0, 0), (0, 2)]
+    assert walk_all(d, exact("aa"), true) == [(0, 2), (0, 0)]
+    let marks = d.hits_on(exact("aa"), 0, 0, 100)
+    assert marks.len() == 2 && marks[1].start == 2
+}
+
+test "no limit on matches, and blocks lose none" {
+    let text = ""
+    for i in 0..200_000 { text.push(if i % 100 == 7 { "needle in a line\n" } else { "nothing of note\n" }) }
+    text.push("needle")
+    let d = text_doc(text)
+    assert text.len() > BLOCK * 3
+    assert walk_all(d, exact("needle"), false).len() == 2001
+    assert walk_all(d, exact("needle"), true).len() == 2001
+}
+
+test "case and whole words count in a step" {
+    let d = text_doc("Кот котик кот\n")
+    let any = Query { needle: "КОТ", case_sensitive: false, word: false }
+    assert walk_all(d, any, false).len() == 3
+    let word = Query { needle: "кот", case_sensitive: true, word: true }
+    assert walk_all(d, word, false).len() == 1
+    assert d.hits_on(word, 0, 0, 100).len() == 1
+}
+
+test "nothing to find" {
+    assert !near(text_doc("abc\n"), exact("x"), 0, 0, false, 0).found
+    assert !near(text_doc("abc\n"), exact("  "), 0, 0, true, 0).found
+    assert !near(text_doc(""), exact("x"), 0, 0, true, 0).found
+}
+
+test "with wrapping the row of the match is given" {
+    let d = text_doc("top\naaaa bbbb cccc dddd eeee ffff\n")
+    d.wrap_to(20)
+    let m = near(d, exact("eeee"), 0, 0, false, 20)
+    assert m.line == 1 && m.row == 2 && m.start == 20 && m.at == 0
+    assert near(d, exact("eeee"), 0, 0, false, 0).row == 1
+    let rows = d.wrapped(0, 3, exact("eeee")).rows
+    assert rows[2] == "<mark>eeee</mark> ffff" && !rows[1].contains("<mark>")
+    // A page may start inside the line.
+    assert d.wrapped(2, 3, exact("eeee")).rows[0] == rows[2]
+}
+
+test "a match over the edge of a row is marked in both" {
+    let long = text_doc("0123456789012345678xyz\n")
+    long.wrap_to(20)
+    let rows = long.wrapped(0, 2, exact("xyz")).rows
+    assert rows[0].ends_with("<mark>x</mark>") && rows[1] == "<mark>yz</mark>"
+}
+
+test "a match in the cut part of a line is told apart" {
+    let text = "x"
+    for _ in 0..1000 { text.push("абвг") }
+    text.push("needle\n")
+    let m = near(text_doc(text), exact("needle"), 0, 0, false, 0)
+    assert m.found && m.hidden && m.line == 0
+    assert !near(text_doc(text), exact("абвг"), 0, 0, false, 0).hidden
+}
+
+test "marks deep in a very long line" {
+    let text = ""
+    for _ in 0..40_000 { text.push("слово ") }
+    let d = text_doc("$text\n")
+    let word = Query { needle: "слово", case_sensitive: false, word: true }
+    let marks = d.hits_on(word, 0, 110_000, 110_110)
+    assert marks.len() == 10
+    for m in marks { assert m.start % 11 == 0 && m.end == m.start + 10 }
+}
+
+test "a match far into a very long line is found in its row" {
+    let text = "top\n"
+    for _ in 0..40_000 { text.push("слово ") }
+    text.push("needle and more\n")
+    let d = text_doc(text)
+    d.wrap_to(80)
+    let m = near(d, exact("needle"), 0, 0, false, 80)
+    assert m.found && !m.hidden && m.line == 1 && m.start == 440_000
+    let row = d.wrapped(m.row, m.row + 1, exact("needle")).rows[0]
+    assert row.contains("<mark>needle</mark>")
+    let before = row[0..row.find("<mark>") ?? 0]
+    assert before.len() == m.at
+}
+
+test "steps go through laid out text, or the file as it is" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let text = "{\"list\":["
+        for i in 0..3000 { text.push("$i,") }
+        text.push("\"needle\"]}")
+        std.sys.write_text(t.join("a.json"), text)?
+        let docs: Vec<Doc> = []
+        open_doc(mut docs, root, "a.json", Rules.parse(""), false)?
+        assert near(docs[0], exact("needle"), 0, 0, false, 0).line > 3000
+        open_doc(mut docs, root, "a.json", Rules.parse(""), true)?
+        assert docs.len() == 2
+        assert near(docs[1], exact("needle"), 0, 0, false, 0).line == 0
+    }
+}

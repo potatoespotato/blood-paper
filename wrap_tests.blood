@@ -32,13 +32,13 @@ test "rows know their lines and lose no text" {
     let d = Doc.new("a.ts", "1", lang_of("a.ts"), [], text.clone())
     d.wrap_to(20)
     let rows = d.tops[d.lines()]
-    let all = d.wrapped(0, rows)
+    let all = d.wrapped(0, rows, Query.none())
     assert all.nums == [1, 2, 2, 3, 4]
     assert d.line_of(2) == 1 && d.line_of(3) == 2 && d.tops[2] == 3
     // The color of the string goes on in its second row.
     assert all.rows[2].starts_with("<span class=\"t-string\">")
     for from in 0..rows {
-        let part = d.wrapped(from, from + 1)
+        let part = d.wrapped(from, from + 1, Query.none())
         assert part.rows[0] == all.rows[from]
         assert part.cont == (from == 2)
     }
@@ -51,9 +51,9 @@ test "a line past the display limit is whole when wrapped" {
     d.wrap_to(100)
     let rows = d.tops[d.lines()]
     assert rows > 900
-    assert d.wrapped(rows - 1, rows).nums == [2]
+    assert d.wrapped(rows - 1, rows, Query.none()).nums == [2]
     let size: u64 = 0
-    for r in d.wrapped(0, rows - 1).rows { for i in 0..r.len() { if r.byte(i) == ' ' { size += 1 } } }
+    for r in d.wrapped(0, rows - 1, Query.none()).rows { for i in 0..r.len() { if r.byte(i) == ' ' { size += 1 } } }
     assert size >= 30_000
 }
 
@@ -84,7 +84,7 @@ test "pages of a very long line are parts of the whole, at any width" {
         let want = plain_rows(long, cols)
         let n = want.len()
         assert d.tops[2] == n + 1
-        let all = d.wrapped(0, d.tops[d.lines()])
+        let all = d.wrapped(0, d.tops[d.lines()], Query.none())
         assert all.rows.len() == d.tops[d.lines()]
         for i in 0..n {
             assert all.rows[i + 1] == want[i] && all.nums[i + 1] == 2
@@ -92,7 +92,7 @@ test "pages of a very long line are parts of the whole, at any width" {
         }
         assert all.rows[n + 1] == "next" && all.nums[n + 1] == 3
         for from in [0u64, 1, 2, n / 2, n - 3, n, n + 1, n + 2, n + n / 2] {
-            let part = d.wrapped(from, from + 7)
+            let part = d.wrapped(from, from + 7, Query.none())
             assert part.cont == (from > 1 && from <= n || from > n + 2)
             for i in 0..part.rows.len() {
                 assert part.rows[i] == all.rows[from + i] && part.nums[i] == all.nums[from + i]
@@ -108,8 +108,8 @@ test "the line after a very long one keeps its number and color" {
     let short = Doc.new("a.ts", "1", lang_of("a.ts"), [], "let c = 2\n")
     d.wrap_to(80)
     short.wrap_to(80)
-    let last = d.wrapped(d.tops[1] - 1, d.tops[1] + 1)
+    let last = d.wrapped(d.tops[1] - 1, d.tops[1] + 1, Query.none())
     assert last.nums == [1, 2]
-    assert last.rows[1] == short.wrapped(0, 1).rows[0]
+    assert last.rows[1] == short.wrapped(0, 1, Query.none()).rows[0]
     assert last.rows[1].contains("t-keyword")
 }

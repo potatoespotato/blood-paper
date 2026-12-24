@@ -95,8 +95,8 @@ pub fn Doc.line_of(d: Doc, row: u64) -> u64 {
     low
 }
 
-/// Rows `from..to` of the document wrapped by `wrap_to`.
-pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
+/// Rows `from..to` of the document wrapped by `wrap_to`, with the matches of `q` marked.
+pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
     let out = Wrapped { rows: [], nums: [], cont: false }
     if from >= to { return out }
     d.prepare()
@@ -124,6 +124,9 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
         let kept = size > COLORED
         if kept { while d.long[n].line < i { n += 1 } }
         let pad = if kept { d.long[n].pad } else { breaks(head, d.wrap, mut cuts) }
+        let first = if from > d.tops[i] { from - d.tops[i] } else { 0 }
+        let end = std.num.min(to, d.tops[i + 1]) - d.tops[i]
+        let hits = if kept { d.hits_on(q, i, edge(d.long[n].cuts, first, size), edge(d.long[n].cuts, end, size)) } else { d.hits_on(q, i, edge(cuts, first, size), edge(cuts, end, size)) }
         let t: u64 = 0
         for row in std.num.max(from, d.tops[i])..std.num.min(to, d.tops[i + 1]) {
             let k = row - d.tops[i]
@@ -138,7 +141,7 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
             }
             let html = std.bytes.Bytes.with_capacity((b - a) * 2)
             if k > 0 && pad > 0 { html.push_str("<i class=\"pad\" style=\"--n:$pad\"></i>") }
-            push_line(mut html, d.text[base + a..base + b].clone(), own, [])
+            push_line(mut html, d.text[base + a..base + b].clone(), own, hits_within(hits, a, b))
             out.rows.push(html.to_str() ?? "")
             out.nums.push(i + 1)
         }

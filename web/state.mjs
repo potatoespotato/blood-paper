@@ -26,6 +26,8 @@ export const status = signal('');
 export const filesOpen = signal(true);
 export const settingsOpen = signal(false);
 export const foldersOpen = signal(false);
+/** The dialog that asks for a line, see goto.mjs. */
+export const lineOpen = signal(false);
 /** The list dialog on top of everything, see picker.mjs. */
 export const picker = signal(null);
 /** Rises once settings that change the server's answers are saved. */

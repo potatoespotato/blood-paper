@@ -1,0 +1,145 @@
+/// Goes through a document match by match, and finds the matches of the lines on screen.
+/// Matches are counted from the start of each line, so both ways of asking agree on them.
+namespace paper
+
+/// How much text is folded at once. A near match is found without a look at the rest of the file.
+const BLOCK: u64 = 1_048_576
+/// In a longer line only the text around the asked part is searched.
+const WHOLE_LINE: u64 = 65_536
+
+/// A match next to a place. It is bytes `start..end` of line `line`, and starts `at` bytes into row `row`.
+/// `around` tells that the search went past the end of the text, `hidden` that the row does not show the match.
+@derive(std.Json)
+pub struct Near { pub rev: str, pub found: bool, pub around: bool, pub hidden: bool, pub line: u64, pub start: u64, pub end: u64, pub row: u64, pub at: u64 }
+
+pub fn Query.none() -> Query { Query { needle: "", case_sensitive: true, word: false } }
+
+pub fn Query.blank(q: Query) -> bool { q.needle.trim().len() == 0 }
+
+/// What to look for in a text from `folded`.
+priv fn Query.key(q: Query) -> std.bytes.Bytes {
+    let key = std.bytes.Bytes.new()
+    key.push_str(q.needle)
+    if !q.case_sensitive { fold(mut key) }
+    key
+}
+
+/// Bytes `from..to` of the text, ready to be searched.
+priv fn Doc.folded(d: Doc, q: Query, from: u64, to: u64) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(to - from)
+    out.push_str(d.text[from..to])
+    if !q.case_sensitive { fold(mut out) }
+    out
+}
+
+/// Where the text of lines before `i` ends.
+priv fn Doc.end_of(d: Doc, i: u64) -> u64 { std.num.min(d.starts[i], d.text.len()) }
+
+/// The first match at byte `start` of line `line` or after it, as an offset into the text.
+priv fn first_from(d: Doc, q: Query, line: u64, start: u64) -> Option<u64> {
+    let key = q.key()
+    let i = line
+    let skip = start
+    while i < d.lines() {
+        let to = i + 1
+        while to < d.lines() && d.starts[to] - d.starts[i] < BLOCK { to += 1 }
+        let hay = d.folded(q, d.starts[i], d.end_of(to))
+        let at = next_match(hay, key, q.word, skip)
+        if at < hay.len() { return .Some(d.starts[i] + at) }
+        i = to
+        skip = 0
+    }
+    .None
+}
+
+/// The last match that starts before byte `start` of line `line`.
+priv fn last_before(d: Doc, q: Query, line: u64, start: u64) -> Option<u64> {
+    let key = q.key()
+    let to = std.num.min(line + 1, d.lines())
+    let limit = if line < d.lines() { d.starts[line] + start } else { d.text.len() }
+    while to > 0 {
+        let from = to - 1
+        while from > 0 && d.starts[to] - d.starts[from] < BLOCK { from -= 1 }
+        let base = d.starts[from]
+        let hay = d.folded(q, base, d.end_of(to))
+        let best: Option<u64> = .None
+        let at = next_match(hay, key, q.word, 0)
+        while at < hay.len() && base + at < limit {
+            best = .Some(base + at)
+            at = next_match(hay, key, q.word, at + key.len())
+        }
+        if best is .Some(_) { return best }
+        to = from
+    }
+    .None
+}
+
+/// The match after byte `start` of line `line`, that byte included, or with `back` the one before it.
+/// Past the end of the text it goes on from the other end. With `wrap` the document is wrapped to it already.
+pub fn near(d: Doc, q: Query, line: u64, start: u64, back: bool, wrap: u64) -> Near {
+    let none = Near { rev: d.rev.clone(), found: false, around: false, hidden: false, line: 0, start: 0, end: 0, row: 0, at: 0 }
+    if q.blank() { return none }
+    let around = false
+    let hit = if back { last_before(d, q, line, start) } else { first_from(d, q, line, start) }
+    if hit is .None {
+        around = true
+        hit = if back { last_before(d, q, d.lines(), 0) } else { first_from(d, q, 0, 0) }
+    }
+    let .Some(offset) = hit else { return none }
+    let i = line_of(d, offset)
+    let from = offset - d.starts[i]
+    let out = Near { rev: d.rev.clone(), found: true, around, hidden: false, line: i, start: from, end: from + q.needle.len(), row: i, at: from }
+    if wrap == 0 {
+        out.hidden = from >= d.shown_line(i).len()
+        return out
+    }
+    let start = d.row_start(i, from)
+    out.row = d.tops[i] + start.0
+    out.at = from - start.1
+    out
+}
+
+/// Which row of line `i` shows its byte `at`, and where that row starts.
+priv fn Doc.row_start(d: Doc, i: u64, at: u64) -> (u64, u64) {
+    for l in d.long { if l.line == i { return last_cut(l.cuts, at) } }
+    let cuts: Vec<u64> = []
+    let _ = breaks(d.line(i), d.wrap, mut cuts)
+    last_cut(cuts, at)
+}
+
+priv fn last_cut(cuts: Vec<u64>, at: u64) -> (u64, u64) {
+    let low: u64 = 0
+    let high = cuts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if cuts[mid] <= at { low = mid + 1 } else { high = mid }
+    }
+    (low, if low > 0 { cuts[low - 1] } else { 0 })
+}
+
+/// The matches that touch bytes `from..to` of line `i`, counted from the start of the line.
+pub fn Doc.hits_on(d: Doc, q: Query, i: u64, from: u64, to: u64) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    if q.blank() { return out }
+    let key = q.key()
+    let base = d.starts[i]
+    let size = d.line_end(i) - base
+    // One more byte on each side tells whether a word ends there.
+    let more = key.len() + 1
+    let a = if size <= WHOLE_LINE || from < more { 0 } else { d.text.floor_char_boundary(base + from - more) - base }
+    let b = if size <= WHOLE_LINE || to + more >= size { size } else { d.text.floor_char_boundary(base + to + more + 3) - base }
+    let hay = d.folded(q, base + a, base + b)
+    let at = next_match(hay, key, q.word, 0)
+    while at < hay.len() && a + at < to {
+        if a + at + key.len() > from { out.push(Hit { start: a + at, end: a + at + key.len() }) }
+        at = next_match(hay, key, q.word, at + key.len())
+    }
+    out
+}
+
+/// The parts of `hits` inside bytes `a..b`, counted from `a`.
+pub fn hits_within(hits: Vec<Hit>, a: u64, b: u64) -> Vec<Hit> {
+    let out: Vec<Hit> = []
+    for h in hits { if h.end > a && h.start < b { out.push(Hit { start: std.num.max(h.start, a) - a, end: std.num.min(h.end, b) - a }) } }
+    out
+}

@@ -3,11 +3,12 @@ import { html, computed, effect, signal, untracked } from './preact.mjs';
 import { ask, changePrefs, filesOpen, follow, foldersOpen, go, openFolder, place, prefs, readScroll, remember, root, rowHeight, rulesSaved, saveVisit, shown, status, toc } from './state.mjs';
 import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
-import { Hits } from './search.mjs';
+import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
 import { VirtualList } from './vlist.mjs';
 
 const REMEMBER_MS = 300;
+const SETTLE_FRAMES = 10;
 
 /** What fills the view: { note }, { hits } or {} for the elements put into `content` below. */
 const body = signal({});
@@ -18,6 +19,13 @@ let list = null;
 /** Rises with every navigation, so a late answer for an earlier one is dropped. */
 let turn = 0;
 let loading = false;
+/** The query whose matches are marked in the code, null for none. */
+let sought = null;
+/** The match gone to last: { key, line, start, end }. */
+let match = null;
+let stepping = false;
+/** Said in the status line until the list is scrolled: { text, row }. */
+let remark = null;
 
 export const codeOnScreen = () => list !== null;
 
@@ -43,6 +51,7 @@ const folderName = () => root.value.split('/').pop() || root.value || 'paper';
 async function navigate(at) {
   const mine = ++turn;
   loading = true;
+  sought = match = remark = null;
   try {
     if (!at.root) foldersOpen.value = true;
     else if (!await openFolder(at.root, () => mine === turn)) return;
@@ -64,10 +73,13 @@ async function navigate(at) {
   listen(reload);
 }
 
+/** A query as the server takes it. */
+const asParams = (query) => query && { q: query.q, ...(query.case && { case: 1 }), ...(query.word && { word: 1 }) };
+
 async function showSearch(at, mine) {
   const { q, p } = at;
   status.value = 'поиск…';
-  const found = await ask('/api/search', { q, ...(at.case && { case: 1 }), ...(at.word && { word: 1 }), ...(p && { p }) });
+  const found = await ask('/api/search', { ...asParams(at), ...(p && { p }) });
   if (mine !== turn) return;
   shown.value = { found, query: at };
   toc.value = null;
@@ -119,9 +131,12 @@ function showCode(info, row, mark = -1, exact = true) {
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
-    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap }),
+    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asParams(sought) }),
     onStale: () => reload(),
-    onMove: (at) => { status.value = `строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`; },
+    onMove: (at) => {
+      if (remark && Math.abs((list?.topRow ?? Infinity) - remark.row) > 1) remark = null;
+      status.value = `${remark ? `${remark.text} · ` : ''}строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`;
+    },
   });
   if (row > 0 || mark >= 0) list.goTo(row, Math.min(mark, info.lines - 1), !exact);
   list.el.focus({ preventScroll: true });
@@ -164,6 +179,122 @@ export async function reload() {
   } catch (error) {
     // Still the same file: it may come back.
     if (mine === turn) put({ note: error.message });
+  }
+}
+
+/* ── moving in the text ── */
+function say(...texts) {
+  const text = texts.filter(Boolean).join(' · ');
+  remark = text ? { text, row: list.topRow } : null;
+  list.moved();
+}
+
+/** Makes sure that the list shows revision `rev` of the file. */
+async function caughtUp(rev) {
+  if (list && list.rev !== rev) await reload();
+  return list?.rev === rev;
+}
+
+function markMatches(query) {
+  if (JSON.stringify(query) === JSON.stringify(sought)) return;
+  sought = query;
+  list.refresh();
+}
+
+/** Goes to the next match in the code on screen, or to the one before. A press while one is on its way is dropped. */
+export async function stepMatch(back) {
+  if (!list || stepping) return;
+  const query = asked();
+  if (!query) {
+    markMatches(null);
+    focusSearch(true);
+    return;
+  }
+  const mine = turn;
+  const key = JSON.stringify(query);
+  const from = match?.key === key ? { line: match.line, at: back ? match.start : match.end } : { line: list.target >= 0 ? list.target : list.topLine, at: 0 };
+  const { path, info } = shown.value;
+  stepping = true;
+  try {
+    const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...(back && { back: 1 }) });
+    if (mine !== turn || !await caughtUp(found.rev)) return;
+    markMatches(query);
+    if (!found.found) { say('Ничего не найдено'); return; }
+    match = { key, line: found.line, start: found.start, end: found.end };
+    list.goTo(found.row, found.line);
+    if (!found.hidden) list.reveal(found.row, found.at);
+    say(found.around && (back ? 'поиск продолжен с конца' : 'поиск продолжен с начала'), found.hidden && 'совпадение в скрытой части строки');
+  } catch (error) {
+    if (mine === turn) status.value = error.message;
+  } finally {
+    stepping = false;
+  }
+}
+
+/** Shows and marks a line of the code on screen, counted from 1; past the end it is the last one. */
+export async function goToLine(number) {
+  if (!list) return;
+  const mine = turn;
+  const { path } = shown.value;
+  try {
+    const info = await openInfo(path, number - 1);
+    if (mine !== turn || !await caughtUp(info.rev)) return;
+    match = remark = null;
+    list.goTo(info.at, Math.min(number, info.lines) - 1);
+  } catch (error) {
+    if (mine === turn) status.value = error.message;
+  }
+}
+
+function scrollDown(rows) {
+  if (list) list.moveBy(rows);
+  else view.scrollTop += rows * (parseFloat(getComputedStyle(content.firstElementChild ?? view).lineHeight) || rowHeight.value);
+}
+
+function scrollHalf(times) {
+  if (list) list.moveBy(times * Math.max(1, Math.floor(list.geometry.view / 2 / list.rowHeight)));
+  else view.scrollTop += times * view.clientHeight / 2;
+}
+
+/** Parts of a page get their real height only once they are near, so the end moves away for some frames more. */
+function scrollToEnd() {
+  if (list) { list.moveBy(Infinity); return; }
+  const mine = turn;
+  let height;
+  let top;
+  let left = SETTLE_FRAMES;
+  const down = () => {
+    // The user has gone somewhere else meanwhile.
+    if (mine !== turn || (view.scrollHeight === height && view.scrollTop !== top)) return;
+    if (view.scrollHeight !== height) {
+      height = view.scrollHeight;
+      view.scrollTop = height;
+      top = view.scrollTop;
+      left = SETTLE_FRAMES;
+    }
+    if (left--) requestAnimationFrame(down);
+  };
+  down();
+}
+
+/** What a motion from motions.mjs does with the text on screen; null when the key is to be left to the browser. */
+export function motionAct({ name, count }) {
+  const times = count || 1;
+  switch (name) {
+    case 'wait': return () => {};
+    case 'down': return () => scrollDown(times);
+    case 'up': return () => scrollDown(-times);
+    case 'halfDown': return () => scrollHalf(times);
+    case 'halfUp': return () => scrollHalf(-times);
+    case 'start':
+    case 'end':
+      if (count) return () => goToLine(count);
+      if (name === 'end') return scrollToEnd;
+      return () => { if (list) list.moveBy(-Infinity); else view.scrollTop = 0; };
+    case 'find': return list && (() => focusSearch(true));
+    case 'next': return list && (() => stepMatch(false));
+    case 'previous': return list && (() => stepMatch(true));
+    default: return null;
   }
 }
 
