@@ -15,7 +15,7 @@ export const files = signal([]);
 
 /**
  * Where the tab is: `root` the folder, `p` a file in it, `l` a line to mark, `code` to see the source of a page; or `q` a search with `case`, `word`
- * and `p` for one file only. `line` and `top` are how far it was scrolled when the user left.
+ * and `p` for one file only. `source` asks for the text of `p` as it is in the file, not laid out. `line` and `top` are how far it was scrolled when the user left.
  */
 export const place = signal({});
 /** What is on screen: { path, info, coded } for a file, { found, query } for search results, {} for neither. */
@@ -47,7 +47,7 @@ export function remember() {
 export const ask = (path, params) => api(path, { root: root.value, ...params });
 export const rawUrl = (path) => `/raw?${new URLSearchParams({ root: root.value, p: path })}`;
 
-const PLACE = ['root', 'p', 'l', 'code', 'q', 'case', 'word'];
+const PLACE = ['root', 'p', 'l', 'code', 'q', 'case', 'word', 'source'];
 const samePlace = (a, b) => PLACE.every((key) => a[key] === b[key]);
 
 /** Goes to a place, in the open folder unless it names another. */
@@ -101,11 +101,12 @@ export async function openFolder(folder, current) {
 }
 
 let visiting = Promise.resolve();
-/** Tells the server where the user is, for the next start. */
+/** Tells the server where the user is, for the next start. That shows the text laid out, where a line of the source is another one. */
 export function saveVisit() {
   if (!root.value || document.hidden) return;
   const { line = 0, top = 0 } = scrolled();
-  const visit = { root: root.value, path: shown.value.path ?? '', line, top: Math.round(top), files: filesOpen.value };
+  const { path = '', info } = shown.value;
+  const visit = { root: root.value, path, line: info?.source ? 0 : line, top: Math.round(top), files: filesOpen.value };
   visiting = visiting.then(() => post('/api/state', visit)).catch((error) => console.warn('state', error));
 }
 

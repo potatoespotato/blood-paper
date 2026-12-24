@@ -10,7 +10,7 @@ import { Settings } from './settings.mjs';
 import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
 import { Files, focusFilter } from './tree.mjs';
-import { PageBar, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
+import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
 
 function Top() {
   const { path, query } = shown.value;
@@ -21,6 +21,7 @@ function Top() {
       <span class="crumb">${where}</span>
       <${SearchForm} step=${stepMatch} />
       <${PageBar} />
+      <${SourceButton} />
       ${path && html`<a class="btn" target="_blank" rel="noopener" href=${rawUrl(path)}>raw</a>`}
       <button class="btn" title="Настройки (,)" onClick=${openSettings}>prefs</button>
     </header>`;
@@ -38,6 +39,7 @@ function Status() {
     <footer class="status">
       ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>`}
       <span>${status.value}</span>
+      <${LayoutNote} />
     </footer>`;
 }
 
