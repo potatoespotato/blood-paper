@@ -24,6 +24,7 @@
 | `text.blood` | имена файлов, экранирование, сборка HTML строки |
 | `wrap.blood` | деление длинных строк на ряды |
 | `search.blood` | поиск и фрагменты |
+| `scope.blood` | объявления вокруг строки, по отступам |
 | `near.blood` | соседнее совпадение и отметки совпадений в показанных рядах |
 | `pretty.blood`, `pretty_js.blood` | разворот minified JSON и JavaScript, см. `specs/minified.md` |
 | `markdown.blood` | Markdown → HTML порциями, код и схемы внутри |

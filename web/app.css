@@ -53,6 +53,7 @@ mark { background: color-mix(in srgb, var(--warn) 38%, transparent); color: inhe
 .file > h2:hover { background: var(--bg-card-hover); }
 .hunk + .hunk { border-top: 1.5px solid var(--border-faint); }
 .rows { overflow-x: auto; }
+.scope { border-bottom: 1.5px solid var(--border-faint); }
 .rows .row { cursor: pointer; min-width: max-content; }
 .rows .row:hover, .rows .row:hover .ln { background: var(--bg-card-hover); }
 .rows .row.hit .ln { color: var(--accent-1); font-weight: 600; }

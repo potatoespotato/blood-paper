@@ -1,7 +1,7 @@
 namespace paper
 
 /// A lexer checkpoint is kept every this many lines.
-const STEP: u64 = 256
+const STEP: u64 = 64
 /// Longer lines are cut for display: one minified line must not become a huge page.
 pub const MAX_SHOWN: u64 = 4000
 pub const MAX_FILE: u64 = 268_435_456

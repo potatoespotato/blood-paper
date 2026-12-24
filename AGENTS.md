@@ -34,6 +34,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
 | Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
+| Объявления над фрагментом поиска | `scope.blood` | `docs/decisions/0006-scope-by-indent.md` |
 | Разворот minified-файлов | `pretty.blood`, `pretty_js.blood` | `docs/specs/minified.md` |
 | Запуск, сон, последние папки | `wake.blood`, `memory.blood`, `scripts/install.sh` | `docs/specs/launch.md` |
 | Место вкладки, показ файла | `web/state.mjs`, `web/view.mjs` | `docs/architecture.md` |

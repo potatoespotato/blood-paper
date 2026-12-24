@@ -1,0 +1,175 @@
+/// Finds the declarations around a line by indentation, for the excerpts of a search.
+/// Nothing is kept: the answer is worked out for the few lines a search shows.
+namespace paper
+
+/// How far above a line its declarations are looked for.
+const MAX_CLIMB: u64 = 10_000
+/// Deeper lines count as this deep: a line of blanks may be the whole file.
+const MAX_INDENT: u64 = 400
+const SCOPED_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig lua c swift blood shell"
+/// These come before the word that tells what is declared.
+const MODIFIERS: str = "pub priv public private protected internal export default async static abstract final sealed open override inline unsafe extern const declare partial data suspend local indirect fileprivate"
+const SCOPE_WORDS: str = "fn func fun function def class struct enum union interface trait impl extension protocol"
+/// Ordinary names in some languages, so a name or a text must follow.
+const LOOSE_WORDS: str = "layer service record mod module namespace object test"
+/// Inside functions these would name every other statement.
+const TOP_WORDS: str = "const let var val type"
+
+/// A declaration around an excerpt: its line, from 0, and the line as HTML.
+@derive(std.Json)
+pub struct ScopeLine { pub line: u64, pub html: str }
+
+/// A line that line `Around.from` is inside of, by its indent; `head` when it declares something. `html` is made when shown.
+struct Outer { line: u64, depth: u64, head: bool, html: str }
+
+/// What the match before was in, so that the next one in the same file climbs only down to it. `levels` go from the
+/// outermost in and hold for the lines above `from`, seen from an indent of `bound`.
+pub struct Around { from: u64 = 0, bound: u64 = 0, levels: Vec<Outer> = [] }
+
+/// The lines that declare what line `line` is in, the outermost first.
+pub fn scope_of(mut d: Doc, line: u64) -> Vec<u64> {
+    let around = Around {}
+    around.move_to(mut d, line)
+    let out: Vec<u64> = []
+    for l in around.levels { if l.head { out.push(l.line) } }
+    out
+}
+
+/// The scope of line `line` as HTML, without what the excerpt from line `from` on shows itself.
+/// `around` is that of the match before in the same document.
+pub fn scope_lines(mut d: Doc, line: u64, from: u64, mut around: Around) -> Vec<ScopeLine> {
+    around.move_to(mut d, line)
+    let out: Vec<ScopeLine> = []
+    for k in 0..around.levels.len() {
+        let i = around.levels[k].line
+        if i >= from { break }
+        if !around.levels[k].head { continue }
+        if around.levels[k].html.len() == 0 {
+            let lx = d.state_at(i)
+            around.levels[k].html = d.row(i, mut lx, [])
+        }
+        out.push(ScopeLine { line: i, html: around.levels[k].html.clone() })
+    }
+    out
+}
+
+/// Climbs from line `line` to the left edge, or to where the climb before began.
+priv fn Around.move_to(mut a: Around, mut d: Doc, line: u64) {
+    if !in_list(SCOPED_LANGS, d.lang.id) || line >= d.lines() { a.levels.clear(); return }
+    d.prepare()
+    let (start, _) = opener(mut d, line)
+    // Text inside a string has an indent of its own; the line that opens the string counts instead, as a header too.
+    let i = if start < line { start + 1 } else { line }
+    let bound = (depth_of(d, start) ?? 0) + if start < line { 1 } else { 0 }
+    let from = i
+    let first = bound
+    let last = if line > MAX_CLIMB { line - MAX_CLIMB } else { 0 }
+    let found: Vec<Outer> = []
+    let known: u64 = 0
+    while bound > 0 {
+        if i == a.from && bound <= a.bound {
+            while known < a.levels.len() && a.levels[known].depth < bound { known += 1 }
+            break
+        }
+        if i <= last { break }
+        i -= 1
+        let .Some(w) = depth_of(d, i) else { continue }
+        if w >= bound { continue }
+        let (at, lx) = opener(mut d, i)
+        if at < i { i = at + 1; continue }
+        let text = d.shown_line(i).trim().clone()
+        if is_note(d.grammar[0], lx, text) { continue }
+        // The end of a header or of a block that goes on: what it belongs to is as deep as this line.
+        if ")]}{".contains(text[0..text.floor_char_boundary(1)]) && text.byte(0) < 128 { bound = w + 1; continue }
+        bound = w
+        found.push(Outer { line: i, depth: w, head: declares(text, w == 0), html: "" })
+    }
+    a.levels.truncate(known)
+    found.reverse()
+    for l in move found { a.levels.push(move l) }
+    a.from = from
+    a.bound = first
+}
+
+/// The width of the blanks line `i` starts with; none for a line without text.
+priv fn depth_of(d: Doc, i: u64) -> Option<u64> {
+    let to = d.line_end(i)
+    let w: u64 = 0
+    for at in d.starts[i]..to {
+        let b = d.text.byte(at)
+        if b == '\t' { w += 4 - w % 4 } else if b == ' ' { w += 1 } else { return .Some(w) }
+        if w >= MAX_INDENT { return .Some(MAX_INDENT) }
+    }
+    .None
+}
+
+/// Line `i`, or the line above it where the string or comment around the start of line `i` begins; and the state there.
+priv fn opener(mut d: Doc, i: u64) -> (u64, Lx) {
+    let here = d.state_at(i)
+    // Nearly always so; only the lines of a text are tried one by one.
+    if !in_text(here, d.grammar[0]) { return (i, here) }
+    let spans: Vec<syntax.Span> = []
+    let scratch: Vec<Token> = []
+    let to = i
+    loop {
+        let from = to / STEP * STEP
+        let lx = d.state_at(from)
+        let best: Option<(u64, Lx)> = .None
+        for k in from..to + 1 {
+            if !in_text(lx, d.grammar[0]) { best = .Some((k, lx)) }
+            if k < to { lex_skip(mut lx, d.grammar[0], d.shown_line(k), mut spans, mut scratch) }
+        }
+        if best is .Some(b) { return b }
+        if from == 0 || i - from > MAX_CLIMB { return (i, here) }
+        to = from - 1
+    }
+}
+
+/// Whether a line that starts in state `lx` starts inside a string or a comment. The state of the `syntax` lexer
+/// is its own affair, so a word is tried.
+priv fn in_text(lx: Lx, g: Grammar) -> bool {
+    let probe = lx
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    lex(mut probe, g, "x", mut spans, mut tokens)
+    tokens.len() > 0 && (tokens[0].group == "string" || tokens[0].group == "comment")
+}
+
+/// A comment, or a line for the preprocessor: they often stand at the left edge whatever is around them.
+priv fn is_note(g: Grammar, lx: Lx, text: str) -> bool {
+    if text.starts_with("#") { return true }
+    let own = lx
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    lex(mut own, g, text, mut spans, mut tokens)
+    tokens.len() > 0 && tokens[0].start == 0 && tokens[0].group == "comment"
+}
+
+/// Whether `text`, a line without its indent, declares something that has a body. `top` is for lines at the left edge.
+pub fn declares(text: str, top: bool) -> bool {
+    let at: u64 = 0
+    let named = false
+    loop {
+        let end = at
+        while end < text.len() && is_letter(text.byte(end)) { end += 1 }
+        let word = text[at..end].clone()
+        let next = end
+        while next < text.len() && text.byte(next) == ' ' { next += 1 }
+        let b: u8 = if next < text.len() { text.byte(next) } else { ' ' }
+        let name = next > end && (is_letter(b) || b >= 128)
+        let quote = b == '"' || b == '\''
+        if in_list(SCOPE_WORDS, word) { return b != '=' && b != ':' && b != '.' && b != ',' && b != ')' }
+        if in_list(LOOSE_WORDS, word) { return name || (word == "test" && (quote || b == '(')) }
+        if in_list(TOP_WORDS, word) && top && name { named = true }
+        if !in_list(MODIFIERS, word) { return named }
+        // `pub(crate) fn` and `extern "C" fn`.
+        if b == '(' || b == '"' {
+            let close = text.find_from(if b == '(' { ")" } else { "\"" }, next + 1) ?? return named
+            next = close + 1
+            while next < text.len() && text.byte(next) == ' ' { next += 1 }
+        }
+        at = next
+    }
+}
+
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || (b >= '0' && b <= '9') }
