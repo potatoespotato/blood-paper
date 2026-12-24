@@ -1,14 +1,25 @@
 # paper (Blood)
 
 Просмотрщик Markdown и кода в браузере. Большие файлы открываются сразу: в странице есть только видимые строки.
+Показывает также схемы Mermaid, HTML-страницы и картинки. Работает локально и слушает только `127.0.0.1`.
+
+## Сборка
+
+Нужны Blood 0.0.22 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
 
 ```bash
-scripts/build.sh          # собрать ./paper
+just build                # собрать ./paper
+```
+
+## Запуск
+
+```bash
 ./paper PATH              # открыть папку или файл
 ./paper PATH --no-open --port 7410
-PAPER_WEB=web ./paper .   # брать фронт с диска: правки видны сразу
-blood test && node --test web/*.test.mjs
 ```
+
+Без `--port` программа берёт первый свободный порт, начиная с 7410.
+Браузер открывает `xdg-open`, список шрифтов даёт `fc-list`.
 
 | Клавиши | Действие |
 |---|---|
@@ -18,17 +29,25 @@ blood test && node --test web/*.test.mjs
 | `Ctrl+B` | показать или скрыть файлы |
 | `,` | настройки |
 
-Настройки: `~/.config/paper-md-blood/prefs.json`. Спецификация: `docs/spec.md`.
+Настройки: `~/.config/paper-md-blood/prefs.json`. Ключи описаны в [docs/api.md](docs/api.md).
+
+## Разработка
+
+```bash
+just dev .                # фронт с диска: правки видны сразу
+just verify               # все проверки
+```
 
 Перезапускать `paper` после сборки не нужно: он сам переходит на новый бинарь, а страница обновляется.
 
-## Как добавить язык
-
-Добавьте запись в `languages()` в `langs.blood` и пересоберите:
-
-```blood
-Lang { id: "solidity", exts: "sol", block_open: "/*", block_close: "*/", words: "pragma contract interface library function returns mapping address public private external view pure event emit modifier require import" },
-```
-
-Поля описаны там же. Если язык знает пакет `syntax`, хватит `engine: .Rich` и расширений. Тест
-`every language is reachable` проверит, что имена и расширения не пересекаются.
+| Документ | Содержание |
+|---|---|
+| [AGENTS.md](AGENTS.md) | правила работы и карта кода |
+| [docs/spec.md](docs/spec.md) | цель, границы, лимиты |
+| [docs/architecture.md](docs/architecture.md) | модули и поток запроса |
+| [docs/api.md](docs/api.md) | HTTP, SSE, настройки |
+| [docs/specs/highlighting.md](docs/specs/highlighting.md) | подсветка, перенос, как добавить язык |
+| [docs/specs/diagrams.md](docs/specs/diagrams.md) | схемы |
+| [docs/specs/html.md](docs/specs/html.md) | HTML-страницы и доверие |
+| [docs/testing.md](docs/testing.md) | тесты |
+| [docs/decisions/](docs/decisions/README.md) | решения и причины |

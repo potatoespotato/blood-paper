@@ -7,3 +7,4 @@
 *.o
 *.obj
 /paper
+.claude/worktrees/
