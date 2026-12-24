@@ -55,3 +55,96 @@ test "only local names are served" {
     assert local_host("127.0.0.1:7410") && local_host("localhost")
     assert !local_host("evil.example:7410") && !local_host("")
 }
+
+fn any_case(needle: str) -> Query { Query { needle: needle.clone(), case_sensitive: false, word: false } }
+
+fn no_rules() -> Rules { Rules.parse("") }
+
+test "an open file is searched without reading it again" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        std.sys.write_text(t.join("a.txt"), "on disk\n")?
+        // The open document says something else, so the answer shows which of the two was searched.
+        let docs: Vec<Doc> = [Doc.new(std.path.join(root, "a.txt"), rev_of(root, "a.txt", no_rules()), lang_of("a.txt"), [], "in memory\n".clone())]
+        assert search(mut docs, root, ["a.txt"], any_case("MEMORY"), no_rules()).hits == 1
+        assert search(mut docs, root, ["a.txt"], any_case("disk"), no_rules()).hits == 0
+    }
+}
+
+test "a file changed after it was opened is searched as it is now" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        std.sys.write_text(t.join("a.txt"), "old\n")?
+        let docs: Vec<Doc> = []
+        open_doc(mut docs, root, "a.txt", no_rules(), false)?
+        std.sys.write_text(t.join("a.txt"), "-\nfresh text\n")?
+        assert search(mut docs, root, ["a.txt"], any_case("old"), no_rules()).hits == 0
+        let found = search(mut docs, root, ["a.txt"], any_case("fresh"), no_rules())
+        assert found.hits == 1 && found.files[0].hunks[0].hits == [1]
+    }
+}
+
+test "the answer does not depend on whether the file is open" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let text = "x = \"\"\"\n"
+        for i in 0..1000 { text.push(if i % 300 == 7 { "if Needle\n" } else { "if\n" }) }
+        text.push("\"\"\"\nif needle: pass\n")
+        std.sys.write_text(t.join("a.py"), text)?
+        let docs: Vec<Doc> = []
+        let closed = std.json.encode(search(mut docs, root, ["a.py"], any_case("needle"), no_rules()))
+        assert docs.len() == 0
+        open_doc(mut docs, root, "a.py", no_rules(), false)?
+        // A page from the end leaves lexer checkpoints behind, as reading the file does.
+        assert docs[0].html(990, 991, []).len() == 1
+        let open = std.json.encode(search(mut docs, root, ["a.py"], any_case("needle"), no_rules()))
+        assert open == closed
+        assert open.contains("\"hits\":5")
+    }
+}
+
+test "a search leaves the open documents as they were" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let names: Vec<str> = []
+        for i in 0..10 { names.push("$i.txt"); std.sys.write_text(t.join("$i.txt"), "needle $i\n")? }
+        let docs: Vec<Doc> = []
+        for i in 0..6 { open_doc(mut docs, root, names[i], no_rules(), false)? }
+        assert search(mut docs, root, names, any_case("needle"), no_rules()).files.len() == 10
+        assert docs.len() == 6
+        for i in 0..6 { assert docs[i].path == std.path.join(root, names[i]) }
+    }
+}
+
+test "files that cannot be shown are passed over, open before or not" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let names = ["gone.txt", "binary.txt", "big.txt"]
+        let docs: Vec<Doc> = []
+        for n in names { std.sys.write_text(t.join(n), "needle\n")?; open_doc(mut docs, root, n, no_rules(), false)? }
+        std.sys.write_text(t.join("good.txt"), "needle\n")?
+        std.sys.Fs.remove(t.join("gone.txt"))?
+        std.sys.write_text(t.join("binary.txt"), "needle\0\n")?
+        // A sparse file: over the limit, but it takes no space.
+        let grow = std.sys.command("truncate")
+        grow.args = ["-s", "${MAX_FILE + 1}", t.join("big.txt")?]
+        std.sys.Process.run(grow)?
+        assert std.sys.Fs.stat(t.join("big.txt"))?.len > MAX_FILE
+        let paths: Vec<str> = ["gone.txt", "binary.txt", "big.txt", "never.txt", "../../etc/passwd", "good.txt"]
+        for _ in 0..2 {
+            let found = search(mut docs, root, paths, any_case("needle"), no_rules())
+            assert found.hits == 1 && found.files[0].path == "good.txt" && !found.partial
+            docs = []
+        }
+    }
+}

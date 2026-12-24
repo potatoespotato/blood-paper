@@ -117,10 +117,47 @@ test "a search counts the lines that are shown" {
         defer { std.r#test.TempDir.close(move t) ?? () }
         std.sys.write_text(t.join("x.min.json"), "{\"a\":1,\"b\":2}")?
         let root = std.sys.Fs.resolve(t.path())?
-        let q = Query { needle: "\"b\":2", case_sensitive: true, word: false }
-        let shown = search(root, ["x.min.json"], q, Rules.parse(""), false)
-        let source = search(root, ["x.min.json"], q, Rules.parse(""), true)
+        let docs: Vec<Doc> = []
+        let shown = search(mut docs, root, ["x.min.json"], Query { needle: "\"b\":2", case_sensitive: true, word: false }, no_rules())
+        let source = search(mut docs, root, ["x.min.json"], Query { needle: "\"b\":2", case_sensitive: true, word: false, source: true }, no_rules())
         assert shown.files[0].hunks[0].hits == [2] && shown.files[0].lines == 4
         assert source.files[0].hunks[0].hits == [0] && source.files[0].lines == 1
+    }
+}
+
+test "a search takes the open document of the view it is about" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        std.sys.write_text(t.join("x.min.json"), "[\"on disk\"]")?
+        let root = std.sys.Fs.resolve(t.path())?
+        let full = std.path.join(root, "x.min.json")
+        let rev = rev_of(root, "x.min.json", no_rules())
+        // The open documents differ from the file, so the answer shows which one was searched.
+        let docs: Vec<Doc> = [
+            Doc.view(full, rev, lang_of(full), [], "[\"laid\"]".clone(), false, BIG),
+            Doc.view(full, rev, lang_of(full), [], "[\"plain\"]".clone(), true, BIG),
+        ]
+        for source in [false, true] {
+            let own = Query { needle: if source { "plain" } else { "laid" }, case_sensitive: true, word: false, source }
+            let other = Query { needle: if source { "laid" } else { "plain" }, case_sensitive: true, word: false, source }
+            assert search(mut docs, root, ["x.min.json"], own, no_rules()).hits == 1
+            assert search(mut docs, root, ["x.min.json"], other, no_rules()).hits == 0
+        }
+    }
+}
+
+test "a changed file drops both of its old views" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        std.sys.write_text(t.join("x.min.json"), "[1]")?
+        let root = std.sys.Fs.resolve(t.path())?
+        let docs: Vec<Doc> = []
+        for source in [false, true] { open_doc(mut docs, root, "x.min.json", no_rules(), source)? }
+        assert docs.len() == 2
+        std.sys.write_text(t.join("x.min.json"), "[1,2]")?
+        open_doc(mut docs, root, "x.min.json", no_rules(), false)?
+        assert docs.len() == 1 && docs[0].lines() == 4
     }
 }
