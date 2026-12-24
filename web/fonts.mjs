@@ -2,7 +2,7 @@ import { html, signal } from './preact.mjs';
 import { api } from './api.mjs';
 import { openPicker } from './picker.mjs';
 import { changePrefs, prefs } from './state.mjs';
-import { FONT_VARS, fontStack } from './theme.mjs';
+import { FONT_SIZES, FONT_VARS, fontStack } from './theme.mjs';
 
 /** Settings where only fixed-width fonts are listed; kept while the page is open. */
 const fixedOnly = signal(new Set(['fontMono']));
@@ -11,7 +11,29 @@ const tried = signal('');
 
 const unique = (names) => [...new Set(names.filter(Boolean))];
 
-/** One font setting: the main font, then the fonts used for characters it lacks. Every choice is made in a dialog on top. */
+/** A font size in pixels: a number to type, with a button on each side to change it by one. */
+function Size({ name, label }) {
+  const { key, min, max } = FONT_SIZES[name];
+  const now = prefs.value[key];
+  const set = (size) => changePrefs({ [key]: Math.max(min, Math.min(max, Math.round(size))) });
+  const typed = (event) => {
+    if (event.target.value) set(Number(event.target.value));
+    // The field may hold what was not accepted.
+    event.target.value = prefs.value[key];
+  };
+  return html`
+    <span class="joined size">
+      <button type="button" class="btn" title="Меньше" aria-label=${`${label}: меньше`} disabled=${now <= min} onClick=${() => set(now - 1)}>−</button>
+      <input type="number" class="input" min=${min} max=${max} step="1" value=${now} aria-label=${`${label}: размер в пикселях`} onChange=${typed}
+        onKeyDown=${(event) => {
+          // Enter would otherwise submit the form and close the settings.
+          if (event.key === 'Enter') { event.preventDefault(); typed(event); }
+        }} />
+      <button type="button" class="btn" title="Больше" aria-label=${`${label}: больше`} disabled=${now >= max} onClick=${() => set(now + 1)}>+</button>
+    </span>`;
+}
+
+/** One font setting: the main font, its size, then the fonts used for characters it lacks. Every choice is made in a dialog on top. */
 export function FontField({ name, label, sample }) {
   const main = prefs.value[name];
   const extra = prefs.value.fontFallbacks[name] ?? [];
@@ -19,23 +41,22 @@ export function FontField({ name, label, sample }) {
   const open = (title, value, pick) => openFonts({ name, title, value, sample, pick });
   const remove = (font, act) => html`<button type="button" class="btn" title=${`Убрать ${font}`} aria-label=${`Убрать ${font}`} onClick=${act}>×</button>`;
   return html`
-    <div>
-      <div class="line">
-        <span>${label}</span>
-        <div class="chips">
-          <span class="joined">
-            <button type="button" class="btn" onClick=${() => open(label, main, (font) => changePrefs({ [name]: font }))}>${main || 'из темы'}</button>
-            ${main && remove(main, () => changePrefs({ [name]: '' }))}
-          </span>
-          ${extra.map((font, i) => html`
-            → <span class="joined">
-              <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, font, (next) => setExtra(unique(extra.map((f, k) => (k === i ? next : f)))))}>${font}</button>
-              ${remove(font, () => setExtra(extra.filter((_, k) => k !== i)))}
-            </span>`)}
-          <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, '', (font) => setExtra(unique([...extra, font])))}>+ fallback</button>
-        </div>
+    <div class="line">
+      <span>${label}</span>
+      <div class="chips">
+        <span class="joined">
+          <button type="button" class="btn" onClick=${() => open(label, main, (font) => changePrefs({ [name]: font }))}>${main || 'из темы'}</button>
+          ${main && remove(main, () => changePrefs({ [name]: '' }))}
+        </span>
+        ${extra.map((font, i) => html`
+          → <span class="joined">
+            <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, font, (next) => setExtra(unique(extra.map((f, k) => (k === i ? next : f)))))}>${font}</button>
+            ${remove(font, () => setExtra(extra.filter((_, k) => k !== i)))}
+          </span>`)}
+        <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, '', (font) => setExtra(unique([...extra, font])))}>+ fallback</button>
       </div>
-      <div class="font-sample" style=${{ fontFamily: `var(${FONT_VARS[name]})` }}>${sample}</div>
+      <${Size} name=${name} label=${label} />
+      <div class="font-sample" style=${{ fontFamily: `var(${FONT_VARS[name]})`, fontSize: `var(${FONT_SIZES[name].css})` }}>${sample}</div>
     </div>`;
 }
 

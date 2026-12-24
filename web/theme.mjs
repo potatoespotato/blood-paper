@@ -18,7 +18,9 @@ export const FONT_PRESETS = {
 export const DEFAULTS = {
   theme: 'light', followSystem: false, themeLight: 'light', themeDark: 'dark',
   fontUi: '', fontProse: '', fontHeading: '', fontMono: '', fontFallbacks: {},
-  fontSize: 13, uiFontSize: 11, lineHeight: 1.6, codeScale: 0.92, contentWidth: 'default',
+  /** In pixels, each on its own; the heading one is for `h1`, the other levels keep their proportion to it. */
+  uiFontSize: 11, fontSize: 13, headingFontSize: 21, monoFontSize: 12,
+  lineHeight: 1.6, contentWidth: 'default',
   /** Characters in a row of code before it wraps; 0 leaves lines whole. */
   wrap: 0,
   themeVars: {}, syntax: {}, syntaxByTheme: {},
@@ -33,6 +35,12 @@ export const DEFAULTS = {
   /** Minutes without a visible page before the server stops; 0 keeps it running. */
   sleepMinutes: 15,
 };
+
+/** Saved settings on top of the defaults. Code and headings used to be sized relative to the text. */
+export function readPrefs({ codeScale = 0.92, ...saved }) {
+  const text = saved.fontSize ?? DEFAULTS.fontSize;
+  return { ...DEFAULTS, headingFontSize: Math.round(text * 1.6), monoFontSize: Math.round(text * codeScale), ...saved };
+}
 
 /** The entries of `trusted` that cover the folder `dir`. */
 export function trustedBy(trusted, dir) {
@@ -80,6 +88,13 @@ export function currentTheme(prefs) {
 
 const FALLBACK = { fontUi: 'ui-monospace, monospace', fontProse: 'Georgia, serif', fontHeading: 'Georgia, serif', fontMono: 'ui-monospace, monospace' };
 export const FONT_VARS = { fontUi: '--font-ui', fontProse: '--font-prose', fontHeading: '--font-heading', fontMono: '--font-mono' };
+/** The size of each font: its setting, CSS variable and limits in pixels. */
+export const FONT_SIZES = {
+  fontUi: { key: 'uiFontSize', css: '--ui-font-size', min: 8, max: 24 },
+  fontProse: { key: 'fontSize', css: '--font-size', min: 8, max: 40 },
+  fontHeading: { key: 'headingFontSize', css: '--heading-font-size', min: 10, max: 72 },
+  fontMono: { key: 'monoFontSize', css: '--code-font-size', min: 8, max: 40 },
+};
 const sheet = typeof CSSStyleSheet === 'undefined' ? null : new CSSStyleSheet();
 
 const quoted = (name) => `"${name.replace(/["\\]/g, '')}"`;
@@ -105,10 +120,8 @@ export function applyPrefs(prefs) {
     root.style.removeProperty(name);
     set(name, fontStack(key, prefs[key], prefs.fontFallbacks[key], getComputedStyle(root).getPropertyValue(name)));
   }
-  set('--font-size', `${prefs.fontSize}px`);
-  set('--ui-font-size', `${prefs.uiFontSize}px`);
+  for (const { key, css } of Object.values(FONT_SIZES)) set(css, `${prefs[key]}px`);
   set('--line-height', String(prefs.lineHeight));
-  set('--code-font-scale', String(prefs.codeScale));
   for (const token of TOKENS) set(token, prefs.themeVars[theme]?.[token]);
   sheet.replaceSync(syntaxCss(prefs.syntax, prefs.syntaxByTheme[theme]));
   if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];

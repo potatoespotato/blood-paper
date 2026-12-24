@@ -27,6 +27,8 @@
   --sidebar-w:      260px;
   --header-h:       52px;
   --font-size:      13px;
+  --code-font-size: 12px;
+  --heading-font-size: 21px;
   --ui-font-size:   11px;
   --ui-font-size-2xs: calc(var(--ui-font-size) * 8 / 11);
   --ui-font-size-xs:  calc(var(--ui-font-size) * 9 / 11);
