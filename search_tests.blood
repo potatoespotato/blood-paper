@@ -220,3 +220,9 @@ test "a page shows the start of the line even when a match is further on" {
     let d = doc("a.txt", "${"x".repeat(5000)}needle")
     assert d.html(0, 1, [[Hit { start: 5000, end: 5006 }]])[0] == "${"x".repeat(4000)}<span class=\"cut\"> … 1006 bytes</span>"
 }
+
+test "the shown part ends at a whole character and before the line ending" {
+    let d = doc("a.txt", "${"x".repeat(3999)}я${"y".repeat(10)}\r\n${"z".repeat(4000)}\r\n")
+    assert d.shown_line(0) == "x".repeat(3999)
+    assert d.html(0, 2, []) == ["${"x".repeat(3999)}<span class=\"cut\"> … 12 bytes</span>", "z".repeat(4000)]
+}

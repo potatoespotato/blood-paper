@@ -100,8 +100,7 @@ pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
     if d.starts[i] - d.starts[line] > MAX_CATCH_UP { return lx_start(d.lang) }
     let lx = d.marks[known]
     while line < i {
-        let text = d.line(line)
-        lex_skip(mut lx, d.grammar[0], shown(text), mut spans, mut scratch)
+        lex_skip(mut lx, d.grammar[0], d.shown_line(line), mut spans, mut scratch)
         line += 1
         if line % STEP == 0 && d.marks.len() == line / STEP { d.marks.push(lx) }
     }
@@ -112,6 +111,12 @@ pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
 pub fn shown(line: str) -> str {
     if line.len() <= MAX_SHOWN { return line.clone() }
     line[0..line.floor_char_boundary(MAX_SHOWN)].clone()
+}
+
+/// The displayed part of line `i`. Only this part is copied: the line may be the whole file.
+pub fn Doc.shown_line(d: Doc, i: u64) -> str {
+    let from = d.starts[i]
+    d.text[from..d.text.floor_char_boundary(std.num.min(from + MAX_SHOWN, d.line_end(i)))].clone()
 }
 
 /// Lines `from..to` as HTML; `hits[i]` marks matches on line `from + i` when present.
@@ -127,12 +132,12 @@ pub fn Doc.row(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     d.prepare()
     let spans: Vec<syntax.Span> = []
     let tokens: Vec<Token> = []
-    let full = d.line(i)
-    let line = shown(full)
+    let line = d.shown_line(i)
+    let left = d.line_end(i) - d.starts[i] - line.len()
     lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
     let out = std.bytes.Bytes.with_capacity(line.len() * 2)
     push_line(mut out, line, tokens, hits)
-    if full.len() > line.len() { out.push_str("<span class=\"cut\"> … ${full.len() - line.len()} bytes</span>") }
+    if left > 0 { out.push_str("<span class=\"cut\"> … $left bytes</span>") }
     out.to_str() ?? ""
 }
 
