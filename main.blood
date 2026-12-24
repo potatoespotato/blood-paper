@@ -339,11 +339,19 @@ pub fn address(base: str, root: str, start: str) -> str {
     out
 }
 
+/// Settings of the C library's allocator.
+extern service Malloc { fn mallopt(param: i32, value: i32) -> i32 = "mallopt"; }
+
+/// `M_ARENA_MAX` of `malloc.h`.
+const ARENA_MAX: i32 = -8
+
 pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
     provide { std.sys.Host } {
         let argv = std.os.args()
         // A running server asks a new build this before it hands over.
         if argv.len() == 1 && argv[0] == "--check" { return 0 }
+        // Every thread of a search would keep freed memory of its own; with one store for all it is used again.
+        provide { Malloc } { let _ = Malloc.mallopt(ARENA_MAX, 1) }
         let .Some(args) = parse_args(argv) else {
             std.sys.Stdio.eprintln("usage: paper [PATH] [--port N] [--no-open]")
             return 2
