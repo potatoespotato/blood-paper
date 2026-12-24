@@ -1,0 +1,57 @@
+namespace paper
+
+fn doc(path: str, text: str) -> Doc { Doc.new(path, "1", lang_of(path), [], text.clone()) }
+
+test "lines keep their text and count" {
+    assert doc("a.txt", "a\r\nb").lines() == 2
+    assert doc("a.txt", "a\r\nb").line(0) == "a"
+    assert doc("a.txt", "a\nb\n").lines() == 2
+    assert doc("a.txt", "").line(0) == ""
+}
+
+test "a page from the middle knows it is inside a string" {
+    let text = "x = \"\"\"\n"
+    for _ in 0..1000 { text.push("if\n") }
+    text.push("\"\"\"\nif x: pass\n")
+    let d = doc("a.py", text)
+    assert d.html(700, 701, [])[0] == "<span class=\"t-string\">if</span>"
+    assert d.html(1002, 1003, [])[0].starts_with("<span class=\"t-keyword t-keyword-control\">if</span>")
+    // Going back uses the checkpoints and gives the same colors.
+    assert d.html(300, 301, [])[0] == "<span class=\"t-string\">if</span>"
+}
+
+test "near matches share a hunk and far ones do not" {
+    let text = ""
+    for i in 0..40 { text.push(if i == 5 || i == 8 || i == 30 { "Needle\n" } else { "-\n" }) }
+    let d = doc("a.txt", text)
+    let (hunks, count) = find_in(mut d, Query { needle: "needle", case_sensitive: false, word: false }, 100)
+    assert count == 3
+    assert hunks.len() == 2
+    assert hunks[0].from == 3
+    assert hunks[0].hits == [5, 8]
+    assert hunks[0].rows[2] == "<mark>Needle</mark>"
+}
+
+test "whole word" {
+    let d = doc("a.txt", "cat concat cat_ (cat)\n")
+    let (_, count) = find_in(mut d, Query { needle: "cat", case_sensitive: true, word: true }, 100)
+    assert count == 2
+}
+
+test "paths outside the root are refused" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        std.sys.write_text(t.join("in.txt"), "x")?
+        let root = std.sys.Fs.resolve(t.path())?
+        let ok = inside(root, "in.txt") is .Some(_)
+        let up = inside(root, "../../etc/passwd") is .None
+        let abs = inside(root, "/etc/passwd") is .None
+        assert ok && up && abs
+    }
+}
+
+test "only local names are served" {
+    assert local_host("127.0.0.1:7410") && local_host("localhost")
+    assert !local_host("evil.example:7410") && !local_host("")
+}

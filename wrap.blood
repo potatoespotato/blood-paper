@@ -1,0 +1,138 @@
+/// Cuts long lines into rows of at most N columns. Every row is as high as any other, so the browser's list
+/// works the same with and without wrapping.
+namespace paper
+
+const TAB: u64 = 4
+/// Colors reach this far into one line; the rest of it is shown plain.
+const COLORED: u64 = 65_536
+const MIN_COLS: u64 = 20
+const MAX_COLS: u64 = 1000
+
+/// Rows as HTML; `nums[i]` is the line of row `i`, from 1. `cont` tells that the first row continues a line.
+pub struct Wrapped { pub rows: Vec<str>, pub nums: Vec<u64>, pub cont: bool }
+
+/// A wrap width from a request; 0 turns wrapping off.
+pub fn cols_of(n: u64) -> u64 { if n == 0 { 0 } else { std.num.max(MIN_COLS, std.num.min(n, MAX_COLS)) } }
+
+/// Puts into `out` where each row after the first starts and returns the indent of those rows, in columns.
+/// A row ends after a blank when it can, inside a word when it must.
+pub fn breaks(text: str, cols: u64, mut out: Vec<u64>) -> u64 {
+    out.clear()
+    let to = text.len()
+    let at: u64 = 0
+    let row: u64 = 0
+    let split: u64 = 0
+    let col: u64 = 0
+    let indent: u64 = 0
+    let seen = false
+    while at < to {
+        let b = text.byte(at)
+        let next = at + 1
+        let w: u64 = 1
+        if b == '\t' { w = TAB - col % TAB }
+        if b >= 128 {
+            next = std.num.min(std.text.next_grapheme(text, at), to)
+            w = std.text.grapheme_width(text[at..next])
+        }
+        // One space may hang over the edge: the next row then starts with a word.
+        if col + w > cols && at > row && !(b == ' ' && col == cols) {
+            row = if split > row { split } else { at }
+            out.push(row)
+            at = row
+            split = row
+            col = if indent * 2 > cols { 0 } else { indent }
+            continue
+        }
+        col += w
+        if b == ' ' || b == '\t' {
+            if seen { split = next } else { indent = col }
+        } else {
+            seen = true
+        }
+        at = next
+    }
+    if indent * 2 > cols { 0 } else { indent }
+}
+
+/// Counts the rows of every line for `cols`, once per width.
+pub fn Doc.wrap_to(mut d: Doc, cols: u64) {
+    if d.wrap == cols { return }
+    let tops: Vec<u64> = Vec.with_capacity(d.starts.len())
+    let cuts: Vec<u64> = []
+    let row: u64 = 0
+    let bytes = std.bytes.of_str(d.text)
+    for i in 0..d.lines() {
+        tops.push(row)
+        let from = d.starts[i]
+        let to = d.starts[i + 1] - 1
+        row += 1
+        if to - from > cols || std.bytes.find_byte(bytes, from, to, '\t') < to {
+            // The line alone: handing over the whole text here would copy it for every line.
+            let line = d.line(i)
+            let _ = breaks(line, cols, mut cuts)
+            row += cuts.len()
+        }
+    }
+    tops.push(row)
+    d.tops = tops
+    d.wrap = cols
+}
+
+/// The line that row `row` belongs to.
+pub fn Doc.line_of(d: Doc, row: u64) -> u64 {
+    let low: u64 = 0
+    let high = d.lines()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if d.tops[mid] <= row { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// Rows `from..to` of the document wrapped by `wrap_to`.
+pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64) -> Wrapped {
+    let out = Wrapped { rows: [], nums: [], cont: false }
+    if from >= to { return out }
+    d.prepare()
+    let i = d.line_of(from)
+    out.cont = d.tops[i] < from
+    let lx = d.state_at(i)
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let scratch: Vec<Token> = []
+    let cuts: Vec<u64> = []
+    while i < d.lines() && d.tops[i] < to {
+        let line = d.line(i)
+        if line.len() <= MAX_SHOWN {
+            lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+        } else {
+            // The next line must start in the state `state_at` gives it, which reads only the shown part.
+            let own = lx
+            lex(mut own, d.grammar[0], line[0..line.floor_char_boundary(std.num.min(COLORED, line.len()))].clone(), mut spans, mut tokens)
+            lex_skip(mut lx, d.grammar[0], shown(line), mut spans, mut scratch)
+        }
+        let pad = breaks(line, d.wrap, mut cuts)
+        let t: u64 = 0
+        for k in 0..cuts.len() + 1 {
+            let row = d.tops[i] + k
+            if row >= to { break }
+            let a = if k == 0 { 0 } else { cuts[k - 1] }
+            let b = if k < cuts.len() { cuts[k] } else { line.len() }
+            while t < tokens.len() && tokens[t].end <= a { t += 1 }
+            if row < from { continue }
+            let own: Vec<Token> = []
+            let j = t
+            while j < tokens.len() && tokens[j].start < b {
+                own.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone() })
+                j += 1
+            }
+            let html = std.bytes.Bytes.with_capacity((b - a) * 2)
+            if k > 0 && pad > 0 { html.push_str("<i class=\"pad\" style=\"--n:$pad\"></i>") }
+            push_line(mut html, line[a..b].clone(), own, [])
+            out.rows.push(html.to_str() ?? "")
+            out.nums.push(i + 1)
+        }
+        i += 1
+    }
+    out
+}

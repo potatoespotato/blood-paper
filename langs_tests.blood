@@ -1,0 +1,145 @@
+namespace paper
+
+fn id_of(path: str) -> str { lang_of(path).id.clone() }
+
+test "names, extensions and first parts" {
+    assert id_of("a/Dockerfile") == "docker" && id_of("Dockerfile.dev") == "docker"
+    assert id_of("api.Dockerfile") == "docker" && id_of("Containerfile") == "docker"
+    assert id_of("Dockerfile.py") == "python" && id_of("Makefile") == "make" && id_of(".justfile") == "just" && id_of("ru/messages.po") == "po"
+    assert id_of("a.KT") == "kotlin" && id_of("notes.txt") == "" && id_of("LICENSE") == ""
+    assert lang_of_fence("Dockerfile").id == "docker" && lang_of_fence("golang").id == "go"
+}
+
+test "every language is reachable and no name is claimed twice" {
+    let seen = " "
+    for l in languages() {
+        for w in "${l.id} ${l.fences}".split(" ") {
+            assert w.len() == 0 || lang_of_fence(w).id == l.id
+        }
+        for list in [l.exts.clone(), l.names.clone()] {
+            for w in list.split(" ") {
+                if w.len() == 0 { continue }
+                assert !seen.contains(" $w ") || w == "dockerfile"
+                seen = "$seen$w "
+            }
+        }
+        assert l.engine != .Table || l.words.len() + l.key_mark.len() > 0
+    }
+}
+
+test "a language for a pattern" {
+    let r = Rules.parse("{\"languages\":{\"*.conf\":\"shell\",\"jenkinsfile\":\"java\",\"*.py\":\"text\",\"*.go\":\"nope\"}}")
+    assert r.lang("etc/App.conf").id == "shell"
+    assert r.lang("ci/Jenkinsfile").id == "java"
+    assert r.lang("a.py").id == "" && r.lang("a.go").id == "go" && r.lang("a.rs").id == "rust"
+    assert Rules.parse("not json").lang("a.rs").id == "rust"
+    assert pattern_of("x/App.conf") == "*.conf" && pattern_of(".env") == ".env"
+    assert pattern_of("Dockerfile.dev") == "dockerfile.dev" && pattern_of("LICENSE") == "license"
+}
+
+test "docker" {
+    let got = html("docker", "FROM --platform=x python:3.12 AS base\nENV A=1 B=\"b\"\nCOPY --from=base /a ./b\nRUN --mount=type=cache apt \\\n  # note\n  && if true; then echo \"run\"; fi\nUSER $$app\nEXPOSE 80")
+    assert got.contains("t-keyword\">FROM</span> <span class=\"t-parameter\">--platform")
+    assert got.contains("t-keyword\">AS</span> base")
+    assert got.contains("t-property\">A</span>")
+    assert got.contains("t-parameter\">--mount=type=cache</span>")
+    assert got.contains("  <span class=\"t-comment\"># note</span>")
+    assert got.contains("t-keyword-control\">if</span>")
+    assert got.contains("t-keyword\">USER</span> <span class=\"t-variable t-variable-reference\">$$app</span>")
+    assert got.contains("t-number\">80</span>")
+}
+
+test "a docker here-document ends at its word" {
+    let got = html("docker", "RUN <<EOF\nFROM x\nEOF\nCMD [\"a\"]\nCOPY <<\"END\" /f\nRUN x\nEND\nRUN y")
+    assert !got.contains("t-keyword\">FROM")
+    assert got.contains("\nRUN x\n")
+    assert got.contains("t-info\">END</span>\n<span class=\"t-keyword\">RUN</span>")
+}
+
+test "script and style inside markup" {
+    let got = html("markup", "<script setup lang=\"ts\">\nconst a = `x\n</b> $${a}`\nasync () => 1</script><p>const</p>\n<style scoped>\n/* a\nb */ .x { color: #fff }\n</style>\n<script src=\"a\" />\nconst b")
+    assert got.contains("t-keyword-declaration\">const</span> ")
+    assert got.contains("t-string\">&lt;/b&gt; ")
+    assert got.contains("t-keyword-async\">async</span>")
+    assert got.contains("<span class=\"t-keyword\">p</span><span class=\"t-punctuation\">&gt;</span>const<span")
+    assert got.contains("<span class=\"t-comment\">b */</span>")
+    assert got.contains("t-property\">color</span>") && got.contains("t-number\">#fff</span>")
+    assert got.ends_with("\nconst b\n")
+}
+
+test "languages of the generic lexer" {
+    assert html("lua", "--[[ a\nb ]] local s = [[x\ny]] -- c").contains("<span class=\"t-comment\">b ]]</span> <span class=\"t-keyword\">local</span>")
+    assert html("lua", "s = [[x\ny]] -- c").contains("<span class=\"t-string\">y]]</span> <span class=\"t-comment\">-- c</span>")
+    assert html("zig", "    \\\\ if x").contains("<span class=\"t-string\">\\\\ if x</span>")
+    assert html("terraform", "a = b == c // x").contains("<span class=\"t-property\">a</span>")
+    assert !html("terraform", "a = b == c // x").contains("t-property\">b")
+    assert html("terraform", "x # y").contains("t-comment\"># y") && html("terraform", "x // y").contains("t-comment\">// y")
+    assert html("nginx", "proxy_set_header Host $$host; # x").contains("<span class=\"t-variable t-variable-reference\">$$host</span>")
+    assert html("graphql", "\"\"\"\ntype\n\"\"\"\ntype A").contains("<span class=\"t-string\">type</span>")
+    assert html("kotlin", "suspend fun f() = 1").contains("t-keyword\">suspend</span>")
+    assert html("csharp", "await foreach (var x in y)").contains("t-keyword-async\">await</span> <span class=\"t-keyword t-keyword-control\">foreach")
+    assert lang_of("etc/nginx.conf").id == "nginx" && lang_of("a.conf").id == "toml" && lang_of("a.cs").id == "csharp"
+    assert lang_of_fence("postgres").id == "sql" && lang_of_fence("objective-c").id == "c"
+}
+
+test "translations" {
+    let got = html("po", "#, fuzzy\n#: a.py:1\nmsgid \"Hi %(name)s, {n} 5%\"\nmsgstr[0] \"\"")
+    assert got.contains("<span class=\"t-info\">#, fuzzy</span>")
+    assert got.contains("<span class=\"t-comment\">#: a.py:1</span>")
+    assert got.contains("t-keyword\">msgid</span> <span class=\"t-string\">&quot;Hi </span><span class=\"t-variable t-variable-reference\">%(name)s</span>")
+    assert got.contains("<span class=\"t-variable t-variable-reference\">{n}</span><span class=\"t-string\"> 5%&quot;</span>")
+    assert got.contains("t-keyword\">msgstr</span><span class=\"t-punctuation\">[</span>")
+}
+
+test "makefile" {
+    let got = html("make", "CC := gcc # c\nSRC = a.c \\\n\tb.c\n-include x.mk\nifeq ($$(CC),gcc)\nbuild/%.o: %.c $$(H)\n\t@if [ -f x ]; then $$(CC) -o $$@ \"$$(D)/x\"; fi\n\techo $$$$HOME \\\n  && done\nexport: a\nexport A = 1")
+    assert got.contains("t-property\">CC</span> <span class=\"t-operator\">:=</span> gcc <span class=\"t-comment\"># c</span>")
+    assert got.contains("\n\tb.c\n")
+    assert got.contains("t-keyword\">-include</span>") && got.contains("t-keyword\">ifeq</span>")
+    assert got.contains("t-function\">build/%.o</span><span class=\"t-punctuation\">:</span> %.c <span class=\"t-variable t-variable-reference\">$$(H)</span>")
+    assert got.contains("t-operator\">@</span><span class=\"t-keyword t-keyword-control\">if</span>")
+    assert got.contains("<span class=\"t-variable t-variable-reference\">$$(CC)</span>") && got.contains("<span class=\"t-variable t-variable-reference\">$$@</span>")
+    assert got.contains("<span class=\"t-string\">&quot;</span><span class=\"t-variable t-variable-reference\">$$(D)</span><span class=\"t-string\">/x&quot;</span>")
+    assert got.contains("t-function\">export</span><span class=\"t-punctuation\">:")
+    assert got.contains("t-keyword\">export</span> <span class=\"t-property\">A</span>")
+}
+
+test "justfile" {
+    let got = html("just", "set shell := [\"bash\"]\nv := env('X')\n[private]\n@run target='a:b' *args: build\n    -echo {{ target }}\n    if true; then x; fi\n\npy:\n    #!/usr/bin/env python3\n    async def f(): pass\nb:\n    async x")
+    assert got.contains("t-keyword\">set</span> <span class=\"t-property\">shell</span> <span class=\"t-operator\">:=</span>")
+    assert got.contains("t-function\">env</span>") && got.contains("t-type\">[private]</span>")
+    assert got.contains("t-function\">@run</span> <span class=\"t-parameter\">target</span><span class=\"t-operator\">=</span><span class=\"t-string\">'a:b'</span>")
+    assert got.contains("t-parameter\">args</span><span class=\"t-punctuation\">:</span> build")
+    assert got.contains("<span class=\"t-variable t-variable-reference\">{{ target }}</span>") && got.contains("t-keyword-control\">if</span>")
+    assert got.contains("t-keyword-async\">async</span> <span class=\"t-keyword t-keyword-declaration\">def")
+    assert !got.contains("t-keyword-async\">async</span> x")
+}
+
+test "no language trips over broken or unusual lines" {
+    let bits = ["$$", "$$(", "$${", "{{", "}}", "\"", "'", "`", "\\", "ж", "%(", "%", "{", "<", "</script>", "<script>", "<!--", ":", ":=", "=", "#", "#!", "@", "-", "--", "<<", "<<EOF", "[[", "RUN", "\t", " ", "a", "(", ")", "/*", "日"]
+    let text = ""
+    for a in bits {
+        for b in bits { text.push(a); text.push(b); text.push(if (a.len() + b.len()) % 2 == 0 { "\n" } else { a }) }
+        text.push("\n")
+        text.push(a)
+        text.push("\n")
+    }
+    for l in languages() {
+        let plain = html("", text)
+        let colored = html(l.id, text)
+        // Colors must not lose or move any text.
+        assert strip_spans(colored) == plain
+    }
+}
+
+fn strip_spans(html: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < html.len() {
+        let open = html.find_from("<", at) ?? html.len()
+        out.push(html[at..open])
+        if open == html.len() { break }
+        at = (html.find_from(">", open) ?? break) + 1
+    }
+    out
+}

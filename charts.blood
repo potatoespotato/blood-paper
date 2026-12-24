@@ -1,0 +1,701 @@
+/// Pictures of numbers: pie, quadrants, bars and lines, radar, flows, nested areas and packets.
+namespace paper
+
+const TURN: f64 = 6.283185307179586
+
+// ── pie ──
+
+fn read_pie(mut d: Diagram, rows: Vec<Row>, head: str) -> u64 {
+    let rest = head.clone()
+    let show = false
+    if rest.starts_with("showData") { show = true; rest = rest_of(rest, "showData") }
+    if rest.starts_with("title ") { d.title = label_of(rest_of(rest, "title"), 80) }
+    let names: Vec<str> = []
+    let values: Vec<f64> = []
+    let total = 0.0
+    for r in rows {
+        if r.text == "showData" { show = true; continue }
+        let parts = pieces(r.text, ':')
+        if parts.len() != 2 || names.len() >= MAX_NODES { return r.at }
+        let .Some(v) = real_of(parts[1]) else { return r.at }
+        if v < 0.0 { return r.at }
+        names.push(label_of(parts[0], TEXT_COLS).replace("\n", " "))
+        values.push(v)
+        total += v
+    }
+    if total <= 0.0 { total = 1.0 }
+    let r = 130.0
+    let from = 0.0
+    let legend: Vec<str> = []
+    for i in 0..names.len() {
+        let share = values[i] / total
+        let to = from + share
+        let (s0, c0) = std.f64.sin_cos(from * TURN)
+        let (s1, c1) = std.f64.sin_cos(to * TURN)
+        if share > 0.9999 {
+            add_path(mut d, "area", tone_at(i), ring(130, 130, 130))
+        } else if share > 0.0 {
+            let big: i64 = if share > 0.5 { 1 } else { 0 }
+            add_path(mut d, "area", tone_at(i), "M130,130L${dot(r + s0 * r, r - c0 * r)}A130,130 0 $big 1 ${dot(r + s1 * r, r - c1 * r)}Z")
+        }
+        if share >= 0.04 {
+            let (s, c) = std.f64.sin_cos((from + to) / 2.0 * TURN)
+            add_text(mut d, "", (r + s * r * 0.7).to_i64(), (r - c * r * 0.7).to_i64(), "${std.f64.round(share * 100.0).to_i64()}%")
+        }
+        legend.push(if show { "${names[i]} — ${show_num(values[i])}" } else { names[i].clone() })
+        from = to
+    }
+    let wide = add_legend(mut d, 300, std.num.max(130 - names.len().to_i64() * 11, 0), legend)
+    extent(mut d, 300 + wide, std.num.max(260, names.len().to_i64() * 22))
+    0
+}
+
+// ── quadrants ──
+
+fn read_quadrant(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let side: i64 = 420
+    let half = side / 2
+    let names: Vec<str> = ["", "", "", ""]
+    let across: Vec<str> = ["", ""]
+    let up: Vec<str> = ["", ""]
+    let points: Vec<(str, f64, f64)> = []
+    for r in rows {
+        if r.text.starts_with("x-axis") || r.text.starts_with("y-axis") {
+            let text = r.text[6..r.text.len()].trim().clone()
+            let cut = text.find("-->") ?? text.len()
+            let low = label_of(text[0..cut].clone(), NODE_COLS)
+            let high = if cut < text.len() { label_of(text[cut + 3..text.len()].clone(), NODE_COLS) } else { "" }
+            if r.text.starts_with("x") { across = [low, high] } else { up = [low, high] }
+            continue
+        }
+        if r.text.starts_with("quadrant-") {
+            if r.text.len() < 10 { return r.at }
+            let n = r.text.byte(9)
+            if n < '1' || n > '4' { return r.at }
+            names[(n - '1').to_u64()] = label_of(r.text[10..r.text.len()].clone(), 24)
+            continue
+        }
+        let open = r.text.find("[") ?? return r.at
+        let close = r.text.find_from("]", open) ?? return r.at
+        let pair = pieces(r.text[open + 1..close].clone(), ',')
+        let name = r.text[0..open].trim().clone()
+        if !name.ends_with(":") || pair.len() != 2 || points.len() >= MAX_NODES { return r.at }
+        name = name[0..name.len() - 1].clone()
+        name = name[0..name.find(":::") ?? name.len()].clone()
+        let .Some(x) = real_of(pair[0]) else { return r.at }
+        let .Some(y) = real_of(pair[1]) else { return r.at }
+        if x < 0.0 || x > 1.0 || y < 0.0 || y > 1.0 { return r.at }
+        points.push((label_of(name, NODE_COLS), x, y))
+    }
+    // The first quadrant is at the top right, the others follow against the clock.
+    let corners: Vec<(i64, i64)> = [(half, 0), (0, 0), (0, half), (half, half)]
+    for i in 0..4 {
+        let (x, y) = corners[i]
+        add_rect(mut d, "field", tone_at(i), x, y, half, half)
+        add_text(mut d, "strong", x + half / 2, if points.len() > 0 { y + 16 + text_size(names[i]).1 / 2 - 9 } else { y + half / 2 }, names[i])
+    }
+    for (name, x, y) in points {
+        let px = (x * side.to_f64()).to_i64()
+        let py = side - (y * side.to_f64()).to_i64()
+        add_path(mut d, "point", 1, ring(px, py, 5))
+        add_text(mut d, "", px, py + 16, name)
+    }
+    let below = std.num.max(text_size(across[0]).1, text_size(across[1]).1)
+    if across[1].len() > 0 {
+        add_text(mut d, "dim", half / 2, side + 12 + below / 2, across[0])
+        add_text(mut d, "dim", half + half / 2, side + 12 + below / 2, across[1])
+    } else {
+        add_text(mut d, "dim", half, side + 12 + below / 2, across[0])
+    }
+    let left = if up[1].len() > 0 { half + half / 2 } else { half }
+    add_text(mut d, "dim right", -10, left, up[0])
+    add_text(mut d, "dim right", -10, half / 2, up[1])
+    let margin = std.num.max(text_size(up[0]).0, text_size(up[1]).0)
+    if up[0].len() > 0 { d.left = -margin - 14 }
+    extent(mut d, side, side + if across[0].len() > 0 { below + 14 } else { 0 })
+    0
+}
+
+// ── bars and lines ──
+
+priv struct Series { bar: bool, name: str, values: Vec<f64>, notes: Vec<str> }
+
+/// `"a name" [..]` or `name [..]`: the part before the bracket and what is in it.
+priv fn named_list(text: str) -> Option<(str, Vec<str>)> {
+    let open: u64 = 0
+    let quoted = false
+    while open < text.len() && (quoted || text.byte(open) != '[') { if text.byte(open) == '"' { quoted = !quoted }; open += 1 }
+    if open == text.len() || !text.ends_with("]") { return .None }
+    .Some((bare(text[0..open].clone()), pieces(text[open + 1..text.len() - 1].clone(), ',')))
+}
+
+/// `"a name" 0 --> 10`.
+priv fn named_range(text: str) -> Option<(str, f64, f64)> {
+    let cut = text.find("-->") ?? return .None
+    let .Some(high) = real_of(text[cut + 3..text.len()].clone()) else { return .None }
+    let before = text[0..cut].trim().clone()
+    let from = before.len()
+    while from > 0 && before.byte(from - 1) != ' ' && before.byte(from - 1) != '"' { from -= 1 }
+    let .Some(low) = real_of(before[from..before.len()].clone()) else { return .None }
+    if high <= low { return .None }
+    .Some((bare(before[0..from].clone()), low, high))
+}
+
+fn read_xychart(mut d: Diagram, rows: Vec<Row>, head: str) -> u64 {
+    let flat = head.trim() == "horizontal"
+    let cats: Vec<str> = []
+    let x_name = ""
+    let y_name = ""
+    let x_range: Option<(f64, f64)> = .None
+    let y_range: Option<(f64, f64)> = .None
+    let all: Vec<Series> = []
+    let count: u64 = 0
+    for r in rows {
+        if r.text.starts_with("x-axis") {
+            let text = r.text[6..r.text.len()].trim().clone()
+            if named_list(text) is .Some((name, list)) {
+                x_name = name.clone()
+                cats = []
+                for c in list { cats.push(label_of(c, 14)) }
+            } else if named_range(text) is .Some((name, low, high)) {
+                x_name = name.clone()
+                x_range = .Some((low, high))
+            } else { x_name = bare(text) }
+        } else if r.text.starts_with("y-axis") {
+            let text = r.text[6..r.text.len()].trim().clone()
+            if named_range(text) is .Some((name, low, high)) { y_name = name.clone(); y_range = .Some((low, high)) } else { y_name = bare(text) }
+        } else if r.text.starts_with("bar") || r.text.starts_with("line") {
+            let bar = r.text.starts_with("bar")
+            let skip: u64 = if bar { 3 } else { 4 }
+            let .Some((name, list)) = named_list(r.text[skip..r.text.len()].trim().clone()) else { return r.at }
+            let s = Series { bar, name: name.clone(), values: [], notes: [] }
+            for item in list {
+                let cut = item.find("\"") ?? item.len()
+                let .Some(v) = real_of(item[0..cut].clone()) else { return r.at }
+                s.values.push(v)
+                s.notes.push(bare(item[cut..item.len()].clone()))
+            }
+            if s.values.len() > 500 || all.len() >= 30 { return r.at }
+            count = std.num.max(count, s.values.len())
+            all.push(s)
+        } else { return r.at }
+    }
+    count = std.num.max(count, cats.len())
+    if count == 0 { extent(mut d, 0, 0); return 0 }
+    let bars: u64 = 0
+    let low = 0.0
+    let high = 0.0
+    let first = true
+    for s in all {
+        if s.bar { bars += 1 }
+        for v in s.values {
+            if first { low = v; high = v; first = false }
+            low = std.f64.min(low, v)
+            high = std.f64.max(high, v)
+        }
+    }
+    if bars > 0 || low > 0.0 && low < high / 2.0 { low = std.f64.min(low, 0.0); high = std.f64.max(high, 0.0) }
+    if high <= low { high = low + 1.0 }
+    let step = nice_step(high - low)
+    if y_range is .Some((a, b)) {
+        low = a
+        high = b
+        step = nice_step(high - low)
+    } else {
+        low = std.f64.floor(low / step) * step
+        high = std.f64.ceil(high / step) * step
+    }
+    for i in cats.len()..count {
+        cats.push(if x_range is .Some((a, b)) { show_num(a + (b - a) * i.to_f64() / std.num.max(count, 2).to_f64()) } else { "${i + 1}" })
+    }
+    if x_range is .Some((a, b)) {
+        for i in 0..count { cats[i] = show_num(if count > 1 { a + (b - a) * i.to_f64() / (count - 1).to_f64() } else { a }) }
+    }
+    let widest: i64 = 0
+    let tallest: i64 = 0
+    for c in cats { let (w, h) = text_size(c); widest = std.num.max(widest, w); tallest = std.num.max(tallest, h) }
+    // `along` runs over the categories, `up` over the values.
+    let cell = if flat { std.num.max(tallest + 8, 14 * bars.to_i64() + 10) } else { std.num.max(std.num.max(widest + 14, 14 * bars.to_i64() + 14), 560 / count.to_i64()) }
+    let along = cell * count.to_i64()
+    let up: i64 = if flat { 560 } else { 300 }
+    let height = up.to_f64() / (high - low)
+    let (wide, tall) = if flat { (up, along) } else { (along, up) }
+    let ticks = std.f64.floor((high - low) / step + 0.001).to_i64()
+    let margin: i64 = 0
+    for k in 0..ticks + 1 {
+        let v = std.f64.ceil(low / step - 0.001) * step + k.to_f64() * step
+        if v > high + step * 0.001 { break }
+        let at = ((v - low) * height).to_i64()
+        let text = show_num(v)
+        if flat {
+            add_path(mut d, "grid", 0, "M$at,0V$tall")
+            add_text(mut d, "dim", at, tall + 14, text)
+        } else {
+            add_path(mut d, "grid", 0, "M0,${tall - at}H$wide")
+            add_text(mut d, "dim right", -8, tall - at, text)
+            margin = std.num.max(margin, text_size(text).0 + 10)
+        }
+    }
+    for i in 0..count {
+        let at = i.to_i64() * cell + cell / 2
+        if flat { add_text(mut d, "dim right", -8, at, cats[i]) } else { add_text(mut d, "dim", at, tall + 8 + tallest / 2, cats[i]) }
+    }
+    if flat { margin = widest + 10 }
+    let zero = std.f64.max(low, std.f64.min(high, 0.0))
+    let nth: i64 = 0
+    let thick = if bars > 0 { std.num.min((cell - 8) / bars.to_i64(), 60) } else { 0 }
+    let notes: Vec<(i64, i64, str)> = []
+    for k in 0..all.len() {
+        let s = all[k].clone()
+        let path = ""
+        for i in 0..s.values.len() {
+            let v = std.f64.max(low, std.f64.min(high, s.values[i]))
+            let mid = i.to_i64() * cell + cell / 2
+            let top = ((v - low) * height).to_i64()
+            if s.bar {
+                let base = ((zero - low) * height).to_i64()
+                let from = mid - thick * bars.to_i64() / 2 + nth * thick
+                let (a, b) = if top > base { (base, top) } else { (top, base) }
+                if flat { add_rect(mut d, "area", tone_at(k), a, from + 1, b - a, thick - 2) } else { add_rect(mut d, "area", tone_at(k), from + 1, tall - b, thick - 2, b - a) }
+            } else {
+                let (x, y) = if flat { (top, mid) } else { (mid, tall - top) }
+                path.push("${if i == 0 { "M" } else { "L" }}$x,$y")
+            }
+            if s.notes[i].len() > 0 { if flat { notes.push((top + 8, mid, s.notes[i].clone())) } else { notes.push((mid, tall - top - 14, s.notes[i].clone())) } }
+        }
+        if s.bar { nth += 1 } else {
+            add_path(mut d, "stroke", tone_at(k), path)
+            for i in 0..s.values.len() {
+                let v = std.f64.max(low, std.f64.min(high, s.values[i]))
+                let mid = i.to_i64() * cell + cell / 2
+                let top = ((v - low) * height).to_i64()
+                add_path(mut d, "point", tone_at(k), if flat { ring(top, mid, 3) } else { ring(mid, tall - top, 3) })
+            }
+        }
+    }
+    for (x, y, text) in notes { add_text(mut d, if flat { "left" } else { "" }, x, y, text) }
+    add_path(mut d, "axis", 0, "M0,0V${tall}H$wide")
+    let foot = tall + if flat { 24 } else { tallest + 12 }
+    let (under, beside) = if flat { (y_name, x_name) } else { (x_name, y_name) }
+    if under.len() > 0 { add_text(mut d, "dim strong", wide / 2, foot + 12, under); foot += 24 }
+    d.left = -margin
+    if beside.len() > 0 { add_text(mut d, "dim strong left", -margin, -16, beside); d.top = -28 }
+    let names: Vec<str> = []
+    let any = false
+    for s in all { names.push(s.name.clone()); if s.name.len() > 0 { any = true } }
+    let right = wide
+    if any { right += 24 + add_legend(mut d, wide + 24, 0, names) }
+    extent(mut d, right, foot)
+    0
+}
+
+// ── radar ──
+
+priv fn spoke(i: u64, n: u64, r: f64) -> str {
+    let (s, c) = std.f64.sin_cos(i.to_f64() / n.to_f64() * TURN)
+    dot(160.0 + s * r, 160.0 - c * r)
+}
+
+priv fn web(values: Vec<f64>) -> str {
+    let path = ""
+    for i in 0..values.len() { path.push(if i == 0 { "M" } else { "L" }); path.push(spoke(i, values.len(), values[i])) }
+    path.push("Z")
+    path
+}
+
+/// `id["Label"]` as its two parts.
+fn id_label(s: str) -> (str, str) {
+    let at = s.find("[") ?? return (bare(s), label_of(s, NODE_COLS))
+    if !s.ends_with("]") { return (bare(s), label_of(s, NODE_COLS)) }
+    (s[0..at].trim().clone(), label_of(s[at + 1..s.len() - 1].clone(), NODE_COLS))
+}
+
+fn read_radar(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let ids: Vec<str> = []
+    let labels: Vec<str> = []
+    let names: Vec<str> = []
+    let curves: Vec<(u64, str)> = []
+    let top: Option<f64> = .None
+    let low = 0.0
+    let ticks: i64 = 5
+    let polygon = false
+    let legend = true
+    for r in rows {
+        let words = words_of(r.text.replace(":", " "))
+        if words.len() == 0 { return r.at }
+        match words[0] {
+            "axis" => for a in pieces(rest_of(r.text, "axis"), ',') {
+                if ids.len() >= 60 { return r.at }
+                let (id, label) = id_label(a)
+                ids.push(id)
+                labels.push(label)
+            },
+            "curve" => for c in pieces(rest_of(r.text, "curve"), ',') {
+                let open = c.find("{") ?? return r.at
+                if !c.ends_with("}") || names.len() >= 40 { return r.at }
+                let (_, label) = id_label(c[0..open].trim().clone())
+                names.push(label)
+                curves.push((r.at, c[open + 1..c.len() - 1].clone()))
+            },
+            "max" | "min" | "ticks" => {
+                let .Some(v) = real_of(if words.len() > 1 { words[1].clone() } else { "" }) else { return r.at }
+                match words[0] { "max" => top = .Some(v), "min" => low = v, _ => ticks = std.num.max(1, std.num.min(20, v.to_i64())) }
+            },
+            "graticule" => polygon = words.len() > 1 && words[1] == "polygon",
+            "showLegend" => legend = !(words.len() > 1 && words[1] == "false"),
+            _ => return r.at,
+        }
+    }
+    let n = ids.len()
+    let all: Vec<Vec<f64>> = []
+    let high = low
+    for (at, text) in curves {
+        let values: Vec<f64> = []
+        for _ in 0..n { values.push(low) }
+        let parts = pieces(text, ',')
+        for i in 0..parts.len() {
+            let slot = i
+            let value = parts[i].clone()
+            let colon = value.find(":") ?? value.len()
+            if colon < value.len() {
+                slot = n
+                for k in 0..n { if ids[k] == value[0..colon].trim() { slot = k } }
+                if slot == n { return at }
+                value = value[colon + 1..value.len()].clone()
+            }
+            let .Some(v) = real_of(value) else { return at }
+            // More values than axes: the rest has nowhere to go.
+            if slot < n { values[slot] = v; high = std.f64.max(high, v) }
+        }
+        all.push(values)
+    }
+    if top is .Some(v) { high = v }
+    if high <= low { high = low + 1.0 }
+    for k in 1..ticks + 1 {
+        let r = 140.0 * k.to_f64() / ticks.to_f64()
+        if polygon && n > 2 {
+            let same: Vec<f64> = []
+            for _ in 0..n { same.push(r) }
+            add_path(mut d, "grid", 0, web(same))
+        } else { add_path(mut d, "grid", 0, ring(160, 160, r.to_i64())) }
+    }
+    for i in 0..n {
+        add_path(mut d, "grid", 0, "M160,160L${spoke(i, n, 140.0)}")
+        let (s, c) = std.f64.sin_cos(i.to_f64() / n.to_f64() * TURN)
+        let (w, h) = text_size(labels[i])
+        let x = 160 + (s * 150.0).to_i64()
+        let y = 160 - (c * 150.0).to_i64()
+        let look = if s > 0.2 { "left dim" } else if s < -0.2 { "right dim" } else { "dim" }
+        add_text(mut d, look, x, if c > 0.95 { y - h / 2 + 6 } else if c < -0.95 { y + h / 2 - 6 } else { y }, labels[i])
+        if s < -0.2 { d.left = std.num.min(d.left, x - w) }
+        if s > 0.2 { d.wide = std.num.max(d.wide, x + w) }
+        if c > 0.95 { d.top = std.num.min(d.top, y - h + 4) }
+    }
+    for k in 0..all.len() {
+        let far: Vec<f64> = []
+        for v in all[k] { far.push(140.0 * std.f64.max(0.0, std.f64.min(1.0, (v - low) / (high - low)))) }
+        if far.len() > 0 { add_path(mut d, "area thin", tone_at(k), web(far)) }
+    }
+    let right = std.num.max(d.wide, 320)
+    if legend && names.len() > 0 { right += 24 + add_legend(mut d, right + 24, 0, names) }
+    extent(mut d, right, std.num.max(330, names.len().to_i64() * 22))
+    0
+}
+
+// ── flows ──
+
+priv struct Flow { from: u64, to: u64, value: f64 }
+
+/// The fields of a CSV line; `""` inside quotes is a quote.
+priv fn csv(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let quoted = false
+    let from: u64 = 0
+    for i in 0..line.len() + 1 {
+        if i < line.len() && line.byte(i) == '"' { quoted = !quoted }
+        if i < line.len() && (quoted || line.byte(i) != ',') { continue }
+        out.push(bare(line[from..i].clone()).replace("\"\"", "\""))
+        from = i + 1
+    }
+    out
+}
+
+fn read_sankey(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let names: Vec<str> = []
+    let flows: Vec<Flow> = []
+    for r in rows {
+        let f = csv(r.text)
+        if f.len() != 3 || f[0].len() == 0 || f[1].len() == 0 || flows.len() >= MAX_EDGES { return r.at }
+        let .Some(value) = real_of(f[2]) else { return r.at }
+        if value < 0.0 { return r.at }
+        let ends: Vec<u64> = []
+        for name in [f[0].clone(), f[1].clone()] {
+            let k = names.len()
+            for i in 0..names.len() { if names[i] == name { k = i } }
+            if k == names.len() { names.push(name.clone()) }
+            ends.push(k)
+        }
+        if ends[0] == ends[1] { return r.at }
+        flows.push(Flow { from: ends[0], to: ends[1], value })
+    }
+    let n = names.len()
+    if n == 0 { return 0 }
+    // Every name stands one column past the last one that flows into it.
+    let column: Vec<u64> = []
+    for _ in 0..n { column.push(0) }
+    let moved = true
+    let rounds: u64 = 0
+    while moved {
+        moved = false
+        rounds += 1
+        if rounds > n + 1 { return rows[rows.len() - 1].at }
+        for f in flows { if column[f.to] <= column[f.from] { column[f.to] = column[f.from] + 1; moved = true } }
+    }
+    let last: u64 = 0
+    for c in column { last = std.num.max(last, c) }
+    let size: Vec<f64> = []
+    for i in 0..n {
+        let into = 0.0
+        let out = 0.0
+        for f in flows { if f.to == i { into += f.value }; if f.from == i { out += f.value } }
+        size.push(std.f64.max(into, out))
+    }
+    let layers: Vec<Vec<u64>> = []
+    for _ in 0..last + 1 { layers.push([]) }
+    for i in 0..n { layers[column[i]].push(i) }
+    let most: u64 = 0
+    for l in layers { most = std.num.max(most, l.len()) }
+    let gap = 22.0
+    let tall = std.f64.max(360.0, most.to_f64() * 34.0)
+    let scale = 1.0e12
+    for l in layers {
+        let sum = 0.0
+        for i in l { sum += size[i] }
+        if sum > 0.0 { scale = std.f64.min(scale, (tall - gap * (l.len() - 1).to_f64()) / sum) }
+    }
+    let y: Vec<f64> = []
+    for _ in 0..n { y.push(0.0) }
+    // Names move next to those they exchange most with, back and forth.
+    for round in 0..8 {
+        for k in 0..layers.len() {
+            let c = if round % 2 == 0 { k } else { layers.len() - 1 - k }
+            let keys: Vec<f64> = []
+            for i in layers[c] {
+                let sum = 0.0
+                let weight = 0.0
+                for f in flows {
+                    let other = if f.to == i { f.from } else if f.from == i { f.to } else { continue }
+                    sum += (y[other] + size[other] * scale / 2.0) * f.value
+                    weight += f.value
+                }
+                keys.push(if round > 0 && weight > 0.0 { sum / weight } else { y[i] })
+            }
+            for i in 1..keys.len() {
+                let j = i
+                while j > 0 && keys[j - 1] > keys[j] {
+                    let key = keys[j]
+                    keys[j] = keys[j - 1]
+                    keys[j - 1] = key
+                    let v = layers[c][j]
+                    layers[c][j] = layers[c][j - 1]
+                    layers[c][j - 1] = v
+                    j -= 1
+                }
+            }
+            let used = 0.0
+            for i in layers[c] { used += size[i] * scale + gap }
+            let at = (tall - used + gap) / 2.0
+            for i in layers[c] { y[i] = at; at += size[i] * scale + gap }
+        }
+    }
+    let step: i64 = 60
+    for i in 0..n { step = std.num.max(step, text_size(names[i]).0) }
+    step += 90
+    let out_at: Vec<f64> = y.clone()
+    let in_at: Vec<f64> = y.clone()
+    // At each end flows leave in the order of where they go.
+    let ribbons: Vec<(f64, f64)> = []
+    for _ in flows { ribbons.push((0.0, 0.0)) }
+    for i in 0..n {
+        for side in 0..2 {
+            let own: Vec<u64> = []
+            for k in 0..flows.len() { if (if side == 0 { flows[k].from } else { flows[k].to }) == i { own.push(k) } }
+            for a in 1..own.len() {
+                let b = a
+                while b > 0 && far_end(flows[own[b - 1]], side, y) > far_end(flows[own[b]], side, y) {
+                    let t = own[b]
+                    own[b] = own[b - 1]
+                    own[b - 1] = t
+                    b -= 1
+                }
+            }
+            for k in own {
+                let h = flows[k].value * scale
+                if side == 0 { ribbons[k] = (out_at[i], ribbons[k].1); out_at[i] += h } else { ribbons[k] = (ribbons[k].0, in_at[i]); in_at[i] += h }
+            }
+        }
+    }
+    for k in 0..flows.len() {
+        let f = flows[k].clone()
+        let h = std.f64.max(f.value * scale, 0.6)
+        let (a, b) = ribbons[k]
+        let x0 = column[f.from].to_i64() * step + 12
+        let x1 = column[f.to].to_i64() * step
+        let m = (x0 + x1) / 2
+        add_path(mut d, "flow", tone_at(f.from), "M$x0,${show_num(a)}C$m,${show_num(a)} $m,${show_num(b)} $x1,${show_num(b)}V${show_num(b + h)}C$m,${show_num(b + h)} $m,${show_num(a + h)} $x0,${show_num(a + h)}Z")
+    }
+    let right: i64 = 0
+    for i in 0..n {
+        let x = column[i].to_i64() * step
+        let h = std.num.max((size[i] * scale).to_i64(), 2)
+        add_rect(mut d, "area", tone_at(i), x, y[i].to_i64(), 12, h)
+        add_text(mut d, "left", x + 18, y[i].to_i64() + h / 2, "${names[i]}\n${show_num(size[i])}")
+        right = std.num.max(right, x + 18 + text_size(names[i]).0)
+    }
+    extent(mut d, right, tall.to_i64())
+    0
+}
+
+priv fn far_end(f: Flow, side: u64, y: Vec<f64>) -> f64 { if side == 0 { y[f.to] } else { y[f.from] } }
+
+// ── nested areas ──
+
+priv struct Area { name: str, value: f64, parent: u64, tone: u64, depth: u64, inside: Vec<u64> }
+
+fn read_treemap(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let all: Vec<Area> = []
+    let tops: Vec<u64> = []
+    let open: Vec<(u64, u64)> = []
+    for r in rows {
+        while open.len() > 0 && open[open.len() - 1].0 >= r.indent { let _done = open.pop() ?? break }
+        let text = plain(r.text)
+        let parts = pieces(text, ':')
+        if parts[0].len() == 0 || all.len() >= MAX_EDGES || open.len() >= MAX_DEPTH { return r.at }
+        let value = 0.0
+        if parts.len() > 1 {
+            let .Some(v) = real_of(parts[1].replace(",", "")) else { return r.at }
+            if v < 0.0 { return r.at }
+            value = v
+        }
+        let parent = if open.len() > 0 { open[open.len() - 1].1 } else { NONE }
+        let i = all.len()
+        all.push(Area { name: label_of(parts[0], TEXT_COLS).replace("\n", " "), value, parent, tone: if parent == NONE { tone_at(tops.len()) } else { all[parent].tone }, depth: open.len(), inside: [] })
+        if parent == NONE { tops.push(i) } else { all[parent].inside.push(i) }
+        open.push((r.indent, i))
+    }
+    // From the last one up: whatever is inside is counted before what holds it.
+    for k in 0..all.len() {
+        let i = all.len() - 1 - k
+        if all[i].inside.len() > 0 {
+            let sum = 0.0
+            for c in all[i].inside { sum += all[c].value }
+            all[i].value = sum
+        }
+    }
+    split_area(mut d, all, tops, 0.0, 0.0, 760.0, 460.0)
+    extent(mut d, 760, 460)
+    0
+}
+
+/// Fills a rectangle: the areas go in two halves of about the same sum, cut across the longer side, and so on.
+priv fn split_area(mut d: Diagram, all: Vec<Area>, own: Vec<u64>, x: f64, y: f64, w: f64, h: f64) {
+    let list = own.clone()
+    for i in 1..list.len() {
+        let j = i
+        while j > 0 && all[list[j - 1]].value < all[list[j]].value {
+            let v = list[j]
+            list[j] = list[j - 1]
+            list[j - 1] = v
+            j -= 1
+        }
+    }
+    let sum = 0.0
+    for i in list { sum += all[i].value }
+    if list.len() == 0 || sum <= 0.0 || w < 2.0 || h < 2.0 { return }
+    if list.len() == 1 {
+        let a = all[list[0]].clone()
+        let leaf = a.inside.len() == 0
+        add_rect(mut d, if leaf { "area gap" } else { "field gap" }, a.tone, x.to_i64(), y.to_i64(), (x + w).to_i64() - x.to_i64(), (y + h).to_i64() - y.to_i64())
+        let room = ((w - 8.0) / 7.4).to_i64()
+        if leaf {
+            let text = "${a.name}\n${show_num(a.value)}"
+            let (tw, th) = text_size(text)
+            if tw.to_f64() < w - 4.0 && th.to_f64() < h { add_text(mut d, "", (x + w / 2.0).to_i64(), (y + h / 2.0).to_i64(), text) } else if h > 18.0 && room > 2 {
+                add_text(mut d, "", (x + w / 2.0).to_i64(), (y + h / 2.0).to_i64(), cut_text(a.name, room.to_u64()))
+            }
+            return
+        }
+        if h > 24.0 && room > 2 { add_text(mut d, "left strong", x.to_i64() + 6, y.to_i64() + 11, cut_text("${a.name} — ${show_num(a.value)}", room.to_u64())) }
+        split_area(mut d, all, a.inside, x + 4.0, y + 22.0, w - 8.0, h - 26.0)
+        return
+    }
+    let first: Vec<u64> = []
+    let second: Vec<u64> = []
+    let half = 0.0
+    for i in list {
+        if first.len() == 0 || (half + all[i].value / 2.0 <= sum / 2.0 && second.len() == 0) { first.push(i); half += all[i].value } else { second.push(i) }
+    }
+    if second.len() == 0 { second.push(first.pop() ?? return); half -= all[second[0]].value }
+    let part = half / sum
+    if w >= h {
+        split_area(mut d, all, first, x, y, w * part, h)
+        split_area(mut d, all, second, x + w * part, y, w - w * part, h)
+    } else {
+        split_area(mut d, all, first, x, y, w, h * part)
+        split_area(mut d, all, second, x, y + h * part, w, h - h * part)
+    }
+}
+
+/// The start of a text that takes `cols` at most, with `…` for the rest.
+fn cut_text(s: str, cols: u64) -> str {
+    if std.text.str_width(s) <= cols { return s.clone() }
+    let cuts: Vec<u64> = []
+    let _ = breaks(s, std.num.max(cols, 2) - 1, mut cuts)
+    if cuts.len() == 0 { return s.clone() }
+    "${s[0..cuts[0]].trim()}…"
+}
+
+// ── packets ──
+
+fn read_packet(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let cell: i64 = 24
+    let line: i64 = 56
+    let next: i64 = 0
+    for r in rows {
+        let colon = r.text.find(":") ?? return r.at
+        let bits = r.text[0..colon].trim().clone()
+        let name = label_of(r.text[colon + 1..r.text.len()].clone(), TEXT_COLS).replace("\n", " ")
+        let from = next
+        let to = next
+        if bits.starts_with("+") {
+            let .Some(n) = count_of(bits[1..bits.len()].clone()) else { return r.at }
+            to = from + n - 1
+        } else {
+            let dash = bits.find("-") ?? bits.len()
+            let .Some(a) = count_of(bits[0..dash].clone()) else { return r.at }
+            from = a
+            to = a
+            if dash < bits.len() {
+                let .Some(b) = count_of(bits[dash + 1..bits.len()].clone()) else { return r.at }
+                to = b
+            }
+        }
+        // Fields follow each other without gaps.
+        if from != next || to < from || to > 8191 { return r.at }
+        next = to + 1
+        let at = from
+        while at <= to {
+            let end = std.num.min(to, at / 32 * 32 + 31)
+            let x = at % 32 * cell
+            let y = at / 32 * line + 16
+            let w = (end - at + 1) * cell
+            add_rect(mut d, "cell", 0, x, y, w, 34)
+            add_text(mut d, "", x + w / 2, y + 17, cut_text(name, std.num.max((w - 1) * 10 / 74, 1).to_u64()))
+            add_text(mut d, "dim small", x + if end > at { 8 } else { w / 2 }, y - 8, "$at")
+            if end > at { add_text(mut d, "dim small", x + w - 10, y - 8, "$end") }
+            at = end + 1
+        }
+    }
+    extent(mut d, 32 * cell, (next + 31) / 32 * line)
+    0
+}

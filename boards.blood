@@ -1,0 +1,496 @@
+/// Pictures made of cards in columns and trees: timelines, journeys, boards, mind maps and Git histories.
+namespace paper
+
+// ── timeline ──
+
+priv struct Period { node: u64, tone: u64, events: Vec<u64> }
+
+priv fn add_section(mut d: Diagram, text: str) {
+    d.groups.push(Group { id: "section ${d.groups.len()}", label: label_of(text, TEXT_COLS), parent: NONE, dir: "", inset: 0 })
+}
+
+fn read_timeline(mut d: Diagram, rows: Vec<Row>, head: str) -> u64 {
+    let down = head.trim() == "TD" || head.trim() == "TB"
+    let periods: Vec<Period> = []
+    for r in rows {
+        if r.text.starts_with("section ") { add_section(mut d, rest_of(r.text, "section")); continue }
+        let parts = events_of(r.text)
+        if d.nodes.len() + parts.len() > MAX_NODES { return r.at }
+        let group = if d.groups.len() > 0 { d.groups.len() - 1 } else { NONE }
+        if parts[0].len() > 0 {
+            let tone = tone_at(if group == NONE { periods.len() } else { group })
+            let n = add_block(mut d, label_of(parts[0], 24), "rect", tone)
+            d.nodes[n].group = group
+            periods.push(Period { node: n, tone, events: [] })
+        }
+        if periods.len() == 0 { return r.at }
+        let own = periods.len() - 1
+        for k in 1..parts.len() {
+            if parts[k].len() == 0 { continue }
+            let n = add_block(mut d, label_of(parts[k], 24), "card", 0)
+            d.nodes[n].group = group
+            let count = periods[own].events.len()
+            let e = link_of(if count == 0 { periods[own].node } else { periods[own].events[count - 1] }, n, "")
+            e.line = "dotted"
+            e.end = ""
+            e.tone = periods[own].tone
+            d.edges.push(e)
+            periods[own].events.push(n)
+        }
+    }
+    d.dir = if down { "LR" } else { "TB" }
+    let deep: i64 = 0
+    for p in periods { deep = std.num.max(deep, if down { d.nodes[p.node].w } else { d.nodes[p.node].h }) }
+    let at: i64 = 0
+    let last = NONE
+    for p in periods {
+        let group = d.nodes[p.node].group
+        // Frames of sections need room between them.
+        if last != NONE && group != last { at += if down { 62 } else { 40 } }
+        last = group
+        let own: Vec<u64> = [p.node]
+        for n in p.events { own.push(n) }
+        let size: i64 = 0
+        for n in own { size = std.num.max(size, if down { d.nodes[n].h } else { d.nodes[n].w }) }
+        let next = deep + 26
+        for k in 0..own.len() {
+            let n = own[k]
+            // Cards of a column are equally wide.
+            if !down { d.nodes[n].w = size }
+            let depth = if down { d.nodes[n].w } else { d.nodes[n].h }
+            let mid = if k == 0 { deep / 2 } else { next + depth / 2 }
+            if k > 0 { next += depth + if down { 18 } else { 14 } }
+            d.nodes[n].x = if down { mid } else { at + size / 2 }
+            d.nodes[n].y = if down { at + size / 2 } else { mid }
+        }
+        at += size + 18
+    }
+    if periods.len() > 1 { add_path(mut d, "axis", 0, if down { "M${deep / 2},0V${at - 18}" } else { "M0,${deep / 2}H${at - 18}" }) }
+    0
+}
+
+/// Splits at colons that have a blank on one side, so that `10:30` stays whole.
+priv fn events_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != ':' { continue }
+        if i > 0 && i + 1 < s.len() && s.byte(i - 1) != ' ' && s.byte(i + 1) != ' ' { continue }
+        out.push(s[from..i].trim().clone())
+        from = i + 1
+    }
+    out.push(s[from..s.len()].trim().clone())
+    out
+}
+
+// ── journey ──
+
+priv struct Stop { node: u64, score: i64, who: Vec<u64>, x: i64, y: i64 }
+
+fn read_journey(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let actors: Vec<str> = []
+    let tasks: Vec<Stop> = []
+    for r in rows {
+        if r.text.starts_with("section ") { add_section(mut d, rest_of(r.text, "section")); continue }
+        let parts = pieces(r.text, ':')
+        if parts.len() < 2 || parts.len() > 3 || tasks.len() >= MAX_NODES { return r.at }
+        let .Some(score) = count_of(parts[1]) else { return r.at }
+        let who: Vec<u64> = []
+        if parts.len() == 3 {
+            for name in pieces(parts[2], ',') {
+                if name.len() == 0 { continue }
+                let k = actors.len()
+                for i in 0..actors.len() { if actors[i] == name { k = i } }
+                if k == actors.len() { actors.push(name.clone()) }
+                who.push(k)
+            }
+        }
+        let group = if d.groups.len() > 0 { d.groups.len() - 1 } else { NONE }
+        let n = add_block(mut d, label_of(parts[0], 18), "rect", if group == NONE { 1 } else { tone_at(group) })
+        d.nodes[n].group = group
+        tasks.push(Stop { node: n, score: std.num.max(0, std.num.min(5, score)), who, x: 0, y: 0 })
+    }
+    let deep: i64 = 0
+    for n in d.nodes { deep = std.num.max(deep, n.h) }
+    let top = deep + 50
+    let at: i64 = 0
+    let last = NONE
+    let path = ""
+    for i in 0..tasks.len() {
+        let t = tasks[i].clone()
+        let group = d.nodes[t.node].group
+        if last != NONE && group != last { at += 36 }
+        last = group
+        let w = std.num.max(std.num.max(d.nodes[t.node].w, 96), t.who.len().to_i64() * 14)
+        d.nodes[t.node].w = w
+        d.nodes[t.node].h = deep
+        d.nodes[t.node].x = at + w / 2
+        d.nodes[t.node].y = deep / 2
+        tasks[i].x = at + w / 2
+        tasks[i].y = top + (5 - t.score) * 30 + 12
+        path.push(if i == 0 { "M" } else { "L" })
+        path.push("${tasks[i].x},${tasks[i].y}")
+        for k in 0..t.who.len() { add_path(mut d, "point", tone_at(t.who[k]), ring(at + w / 2 - (t.who.len().to_i64() - 1) * 7 + k.to_i64() * 14, deep + 28, 5)) }
+        at += w + 14
+    }
+    let wide = std.num.max(at - 14, 0)
+    for k in 0..6 {
+        let y = top + k.to_i64() * 30 + 12
+        add_path(mut d, "grid", 0, "M0,${y}H$wide")
+        add_text(mut d, "dim right", -14, y, "${5 - k.to_i64()}")
+    }
+    if tasks.len() > 0 { add_path(mut d, "stroke", 0, path) }
+    for t in tasks {
+        let x = t.x
+        let y = t.y
+        // The mouth bends with the score.
+        let bend = (t.score - 3) * 4
+        add_path(mut d, "face", if t.score >= 4 { 1 } else if t.score == 3 { 2 } else { 4 }, ring(x, y, 11))
+        add_path(mut d, "smile", 0, "M${x - 4},${y - 4}v2M${x + 4},${y - 4}v2M${x - 5},${y + 4}Q$x,${y + 4 + bend} ${x + 5},${y + 4}")
+    }
+    d.left = -28
+    let right = wide
+    if actors.len() > 0 { right += 40 + add_legend(mut d, wide + 40, top, actors) }
+    extent(mut d, right, std.num.max(top + 180, top + actors.len().to_i64() * 22))
+    0
+}
+
+// ── mind map ──
+
+/// A text and the shape its brackets give.
+priv fn shaped(raw: str) -> (str, str) {
+    let s = raw.trim().clone()
+    let shapes = [("))", "((", "hexagon"), ("((", "))", "circle"), ("{{", "}}", "hexagon"), (")", "(", "stadium"), ("[", "]", "rect"), ("(", ")", "round")]
+    for (first, last, shape) in shapes {
+        let at = s.find(first) ?? continue
+        if !s.ends_with(last) || at + first.len() + last.len() > s.len() { continue }
+        // Only a name without blanks may stand before; otherwise the bracket belongs to the text.
+        if words_of(s[0..at].clone()).len() > 1 { continue }
+        return (s[at + first.len()..s.len() - last.len()].clone(), shape.clone())
+    }
+    (s, "round")
+}
+
+fn read_mindmap(mut d: Diagram, lines: Vec<Row>) -> u64 {
+    // A text in "`…`" may take several lines.
+    let rows: Vec<Row> = []
+    let open = false
+    for r in lines {
+        if open {
+            let last = rows.len() - 1
+            rows[last].text.push("\n")
+            rows[last].text.push(r.text)
+            if r.text.contains("`\"") { open = false }
+            continue
+        }
+        rows.push(r.clone())
+        let from = r.text.find("\"`") ?? continue
+        if !r.text[from + 2..r.text.len()].contains("`\"") { open = true }
+    }
+    let inside: Vec<Vec<u64>> = []
+    let path: Vec<(u64, u64)> = []
+    for r in rows {
+        if r.text.starts_with("::") { continue }
+        while path.len() > 0 && path[path.len() - 1].0 >= r.indent { let _done = path.pop() ?? break }
+        if d.nodes.len() >= MAX_NODES || (path.len() == 0 && d.nodes.len() > 0) || path.len() > 60 { return r.at }
+        let (text, shape) = shaped(plain(r.text))
+        let root = path.len() == 0
+        let up = if root { 0 } else { path[path.len() - 1].1 }
+        let tone = if root { 0 } else if path.len() == 1 { tone_at(inside[0].len()) } else { d.nodes[up].tone }
+        let n = add_block(mut d, label_of(text, NODE_COLS), shape, tone)
+        inside.push([])
+        if !root {
+            inside[up].push(n)
+            let e = link_of(up, n, "")
+            e.end = ""
+            e.tone = tone
+            if path.len() == 1 { e.line = "thick" }
+            d.edges.push(e)
+        }
+        path.push((r.indent, n))
+    }
+    if d.nodes.len() == 0 { return 0 }
+    d.dir = "LR"
+    // The height each branch needs, from the leaves up: whatever is inside comes after what holds it.
+    let tall: Vec<i64> = []
+    for n in d.nodes { tall.push(n.h + 14) }
+    for k in 0..d.nodes.len() {
+        let i = d.nodes.len() - 1 - k
+        tall[i] = std.num.max(tall[i], sum_of(inside[i], tall))
+    }
+    // The first branches go to the right until they fill half of the height.
+    let total = sum_of(inside[0], tall)
+    let right: Vec<u64> = []
+    let left: Vec<u64> = []
+    let used: i64 = 0
+    for c in inside[0] {
+        if left.len() == 0 && (right.len() == 0 || used + tall[c] / 2 <= total / 2) { right.push(c); used += tall[c] } else { left.push(c) }
+    }
+    spread_branches(mut d, inside, tall, right, 1)
+    spread_branches(mut d, inside, tall, left, -1)
+    0
+}
+
+priv fn sum_of(list: Vec<u64>, sizes: Vec<i64>) -> i64 {
+    let sum: i64 = 0
+    for i in list { sum += sizes[i] }
+    sum
+}
+
+/// A branch still to place: the outer edge of what holds it and the top of its part.
+priv struct Twig { node: u64, edge: i64, top: i64 }
+
+/// Places branches of the root on one side of it, each beside the middle of what it holds.
+priv fn spread_branches(mut d: Diagram, inside: Vec<Vec<u64>>, tall: Vec<i64>, list: Vec<u64>, side: i64) {
+    let todo: Vec<Twig> = []
+    let at = -sum_of(list, tall) / 2
+    for c in list { todo.push(Twig { node: c, edge: d.nodes[0].w / 2, top: at }); at += tall[c] }
+    while todo.len() > 0 {
+        let t = todo.pop() ?? break
+        let x = t.edge + 46
+        d.nodes[t.node].x = side * (x + d.nodes[t.node].w / 2)
+        d.nodes[t.node].y = t.top + tall[t.node] / 2
+        let next = t.top + (tall[t.node] - sum_of(inside[t.node], tall)) / 2
+        for c in inside[t.node] { todo.push(Twig { node: c, edge: x + d.nodes[t.node].w, top: next }); next += tall[c] }
+    }
+}
+
+// ── board ──
+
+fn read_kanban(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let base: u64 = if rows.len() > 0 { rows[0].indent } else { 0 }
+    let counts: Vec<i64> = []
+    for r in rows {
+        let text = r.text.clone()
+        let facts = ""
+        let tone: u64 = 0
+        let at = text.find("@{") ?? text.len()
+        if at < text.len() {
+            if !text.ends_with("}") { return r.at }
+            for f in pieces(text[at + 2..text.len() - 1].clone(), ',') {
+                let cut = f.find(":") ?? continue
+                let value = bare(f[cut + 1..f.len()].clone())
+                let shown = match f[0..cut].trim() { "ticket" | "priority" => value.clone(), "assigned" => "@$value", _ => continue }
+                if f[0..cut].trim() == "priority" { tone = match value { "Very High" => 4, "High" => 2, "Low" | "Very Low" => 3, _ => 0 } }
+                if facts.len() > 0 { facts.push(" · ") }
+                facts.push(shown)
+            }
+            text = text[0..at].trim().clone()
+        }
+        let (_, label) = id_label(text)
+        label = label.replace("\n", " ")
+        if r.indent <= base {
+            if d.groups.len() >= 40 { return r.at }
+            add_section(mut d, label)
+            counts.push(0)
+            continue
+        }
+        if d.nodes.len() >= MAX_NODES { return r.at }
+        let n = add_block(mut d, label_of(label, 24), "card", tone)
+        if facts.len() > 0 {
+            d.nodes[n].rows.push(cut_text(facts, 25))
+            d.nodes[n].h += 34
+        }
+        d.nodes[n].group = d.groups.len() - 1
+        counts[d.groups.len() - 1] += 1
+    }
+    let at: i64 = 0
+    for g in 0..d.groups.len() {
+        // A column without cards still has its place.
+        if counts[g] == 0 { let n = add_block(mut d, "—", "blank", 0); d.nodes[n].group = g }
+        let w = std.num.max(214, text_size(d.groups[g].label).0 + 10)
+        let y: i64 = 0
+        for i in 0..d.nodes.len() {
+            if d.nodes[i].group != g { continue }
+            d.nodes[i].w = w
+            d.nodes[i].x = at + w / 2
+            d.nodes[i].y = y + d.nodes[i].h / 2
+            y += d.nodes[i].h + 10
+        }
+        at += w + 46
+    }
+    0
+}
+
+// ── Git ──
+
+/// The value after `name:` outside quotes, from byte `from` on, and where it ends.
+fn option_at(s: str, name: str, from: u64) -> Option<(str, u64)> {
+    let quoted = false
+    for i in from..s.len() {
+        if s.byte(i) == '"' { quoted = !quoted }
+        if quoted || !found(s, i, name) || !(i == 0 || s.byte(i - 1) == ' ' || s.byte(i - 1) == '"') { continue }
+        let at = i + name.len()
+        skip_blanks(s, mut at)
+        if !found(s, at, ":") { continue }
+        at += 1
+        skip_blanks(s, mut at)
+        if found(s, at, "\"") {
+            let end = s.find_from("\"", at + 1) ?? return .None
+            return .Some((s[at + 1..end].clone(), end + 1))
+        }
+        let end = at
+        while end < s.len() && s.byte(end) != ' ' { end += 1 }
+        return .Some((s[at..end].clone(), end))
+    }
+    .None
+}
+
+priv struct Commit { id: str, shown: bool, tags: Vec<str>, look: str, lane: u64, from: Vec<u64> }
+
+priv struct Branch { name: str, tip: u64, order: i64 }
+
+priv fn lane_of(lanes: Vec<Branch>, words: Vec<str>) -> u64 {
+    if words.len() < 2 { return NONE }
+    for i in 0..lanes.len() { if lanes[i].name == bare(words[1]) { return i } }
+    NONE
+}
+
+fn read_git(mut d: Diagram, rows: Vec<Row>, head: str) -> u64 {
+    let all: Vec<Commit> = []
+    let lanes: Vec<Branch> = [Branch { name: "main", tip: NONE, order: 0 }]
+    let now: u64 = 0
+    for r in rows {
+        let words = words_of(r.text)
+        let rest = rest_of(r.text, words[0])
+        if all.len() >= 400 || lanes.len() >= 60 { return r.at }
+        match words[0] {
+            "commit" | "merge" | "cherry-pick" => {
+                let c = Commit { id: "", shown: false, tags: [], look: "commit", lane: now, from: [] }
+                if lanes[now].tip != NONE { c.from.push(lanes[now].tip) }
+                if option_at(rest, "id", 0) is .Some((v, _)) { c.id = v.clone(); c.shown = true }
+                let at: u64 = 0
+                loop {
+                    let .Some((v, next)) = option_at(rest, "tag", at) else { break }
+                    c.tags.push(v.clone())
+                    at = next
+                }
+                if option_at(rest, "type", 0) is .Some((v, _)) {
+                    c.look = match v { "NORMAL" => "commit", "REVERSE" => "reverse", "HIGHLIGHT" => "highlight", _ => return r.at }
+                }
+                if words[0] == "merge" {
+                    let k = lane_of(lanes, words)
+                    if k == NONE || k == now || lanes[k].tip == NONE { return r.at }
+                    c.from.push(lanes[k].tip)
+                    if c.look == "commit" { c.look = "merge" }
+                } else if words[0] == "cherry-pick" {
+                    let k = NONE
+                    for i in 0..all.len() { if all[i].shown && all[i].id == c.id { k = i } }
+                    if k == NONE { return r.at }
+                    if c.tags.len() == 0 { c.tags.push("cherry-pick: ${c.id}") }
+                    c.from.push(k)
+                    c.shown = false
+                    c.look = "cherry"
+                } else if !c.shown && rest.starts_with("\"") { c.id = bare(rest); c.shown = true }
+                all.push(c)
+                lanes[now].tip = all.len() - 1
+            },
+            "branch" => {
+                if words.len() < 2 || lane_of(lanes, words) != NONE { return r.at }
+                let order: i64 = 0
+                if option_at(rest, "order", 0) is .Some((v, _)) {
+                    let .Some(n) = count_of(v) else { return r.at }
+                    order = n
+                }
+                lanes.push(Branch { name: bare(words[1]), tip: lanes[now].tip, order })
+                now = lanes.len() - 1
+            },
+            "checkout" | "switch" => {
+                now = lane_of(lanes, words)
+                if now == NONE { return r.at }
+            },
+            _ => return r.at,
+        }
+    }
+    draw_git(mut d, all, lanes, head.starts_with("TB") || head.starts_with("BT"), head.starts_with("BT"))
+    0
+}
+
+/// `down` runs from top to bottom, and `rise` turns that over.
+priv fn draw_git(mut d: Diagram, all: Vec<Commit>, lanes: Vec<Branch>, down: bool, rise: bool) {
+    // Branches with an order go after those without, in that order.
+    let row: Vec<i64> = []
+    for i in 0..lanes.len() {
+        let before: i64 = 0
+        for k in 0..lanes.len() { if lanes[k].order < lanes[i].order || (lanes[k].order == lanes[i].order && k < i) { before += 1 } }
+        row.push(before)
+    }
+    let names: i64 = 0
+    for l in lanes { names = std.num.max(names, text_size(l.name).0 + 16) }
+    let texts: Vec<i64> = []
+    let widest: i64 = 0
+    let most: i64 = 0
+    for c in all {
+        let need: i64 = 20
+        if c.shown { need = std.num.max(need, text_size(cut_text(c.id, 24)).0) }
+        for t in c.tags { need = std.num.max(need, text_size(t).0 + 12) }
+        texts.push(need)
+        widest = std.num.max(widest, need)
+        most = std.num.max(most, c.tags.len().to_i64())
+    }
+    let gap = if down { std.num.max(widest + 44, names + 14) } else { 58 + most * 20 }
+    let spots: Vec<(i64, i64)> = []
+    let at: i64 = if down { 14 } else { 0 }
+    for i in 0..all.len() {
+        // Along the arrows each commit takes the room of its texts.
+        at += if down { 40 + all[i].tags.len().to_i64() * 18 } else { std.num.max((texts[i] + if i > 0 { texts[i - 1] } else { 0 }) / 2 + 14, 44) }
+        spots.push(if down { (row[all[i].lane] * gap, at) } else { (at, row[all[i].lane] * gap) })
+    }
+    let end = at + 50
+    if rise { for i in 0..spots.len() { spots[i] = (spots[i].0, end - spots[i].1 + 34) } }
+    for i in 0..lanes.len() {
+        let w = text_size(lanes[i].name).0 + 16
+        let y = row[i] * gap
+        if down { add_path(mut d, "grid", 0, "M$y,24V$end") } else { add_path(mut d, "grid", 0, "M0,${y}H$end") }
+        if down { add_rect(mut d, "area", tone_at(i), y - w / 2, 0, w, 22) } else { add_rect(mut d, "area", tone_at(i), -w, y - 11, w, 22) }
+        add_text(mut d, "", if down { y } else { -w / 2 }, if down { 11 } else { y }, lanes[i].name)
+    }
+    for i in 0..all.len() {
+        let (x, y) = spots[i]
+        for k in 0..all[i].from.len() {
+            let from = all[i].from[k]
+            let (a, b) = spots[from]
+            // A merge has the color of the branch it brings, a new branch its own.
+            let tone = tone_at(if k > 0 { all[from].lane } else { all[i].lane })
+            let path = if a == x || b == y {
+                "M$a,${b}L$x,$y"
+            } else if down {
+                let m = if y > b { std.num.max(y - 34, b) } else { std.num.min(y + 34, b) }
+                "M$a,${b}V${m}C$a,$y $x,$m $x,$y"
+            } else {
+                let m = std.num.max(x - 40, a)
+                "M$a,${b}H${m}C$x,$b $m,$y $x,$y"
+            }
+            add_path(mut d, if all[i].look == "cherry" && k > 0 { "stroke dashed" } else { "stroke wide" }, tone, path)
+        }
+    }
+    for i in 0..all.len() {
+        let c = all[i].clone()
+        let (x, y) = spots[i]
+        let tone = tone_at(c.lane)
+        match c.look {
+            "highlight" => { add_rect(mut d, "point", tone, x - 9, y - 9, 18, 18); add_rect(mut d, "hole", tone, x - 4, y - 4, 8, 8) },
+            "reverse" => { add_path(mut d, "point", tone, ring(x, y, 9)); add_path(mut d, "cut", 0, "M${x - 5},${y - 5}L${x + 5},${y + 5}M${x + 5},${y - 5}L${x - 5},${y + 5}") },
+            "merge" => { add_path(mut d, "point", tone, ring(x, y, 9)); add_path(mut d, "hole", tone, ring(x, y, 5)) },
+            "cherry" => { add_path(mut d, "hole", tone, ring(x, y, 8)); add_path(mut d, "point", tone, ring(x, y, 3)) },
+            _ => add_path(mut d, "point", tone, ring(x, y, 8)),
+        }
+        if c.shown { add_text(mut d, if down { "left dim" } else { "dim" }, if down { x + 16 } else { x }, if down { y } else { y + 20 }, cut_text(c.id, 24)) }
+        for k in 0..c.tags.len() {
+            let w = text_size(c.tags[k]).0 + 12
+            let left = if down { x + 14 } else { x - w / 2 }
+            let top = if down { y + 11 + k.to_i64() * 18 } else { y - 31 - k.to_i64() * 20 }
+            add_rect(mut d, "tag", 0, left, top, w, 17)
+            add_text(mut d, "", left + w / 2, top + 9, c.tags[k])
+        }
+    }
+    let last = (lanes.len().to_i64() - 1) * gap
+    if down {
+        d.left = -names / 2
+        extent(mut d, last + std.num.max(widest + 24, names / 2), end)
+    } else {
+        d.left = -names
+        d.top = -14 - most * 20
+        extent(mut d, end, last + 32)
+    }
+}

@@ -1,0 +1,94 @@
+/// Tells open pages what changed, over Server-Sent Events, and notices a new build of this program.
+namespace paper
+
+const EVENTS_ROUTE: u32 = 13
+pub const TICK_MS: u64 = 500
+
+/// What a page needs to know to stay fresh: another `build` means reload the page, another `rev` the file.
+/// `rev` is empty when the page shows no file or the file is gone.
+@derive(std.Json)
+struct Now { build: str, rev: str }
+
+priv struct Watched { conn: http.ConnId, path: str, sent: str }
+
+/// `seen` is the program file as of the last tick, `refused` one that did not start.
+priv struct LiveState { watched: Vec<Watched>, seen: str, refused: str }
+
+/// Identifies the contents of a file without reading it; empty when there is no file.
+pub fn stamp(path: str) -> str needs { std.sys.Fs } {
+    try {
+        let s = std.sys.Fs.stat(path)?
+        "${s.modified.ns}-${s.len}-${s.inode}"
+    } catch { std.sys.IoError { .. } => "" }
+}
+
+/// The program file and, during development, the pages on disk.
+priv fn build_of(started: str, web: str) -> str needs { std.sys.Fs } {
+    if web.len() == 0 { return started.clone() }
+    let all = started.clone()
+    for e in std.sys.Fs.list(web) ?? [] { all.push(stamp(std.path.join(web, e.name))) }
+    "${std.hash.fnv1a(std.bytes.of_str(all))}"
+}
+
+/// Adds the event stream to the app. `exe` is the program file and `started` its stamp when this process began;
+/// the server stops for good once a new, working program is in its place, and `main` then starts that one.
+layer Live(root: str, prefs: str, web: str, exe: str, started: str): http.Exchange, http.Ticker
+    needs { http.App, http.SseHub, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let st: std.sync.Mutex<LiveState> = std.sync.Mutex.new(LiveState { watched: [], seen: "", refused: "" })
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        http.App.routes(mut b)?
+        b.add(.Get, "/api/events", EVENTS_ROUTE, http.RoutePolicy { route_kind: .Sse })?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id != EVENTS_ROUTE { return .Reply(http.App.handle(mut req)) }
+        if !local_host(req.header("Host") ?? "") { return .Reply(refuse(403, "unknown host")) }
+        let path = param(req, "p")
+        let now = now_text(build_of(started, web), root, path, Rules.parse(std.sys.Fs.read_text(prefs) ?? ""))
+        // The first event tells a page that was away whether it missed something.
+        let _ = http.SseHub.push_to(meta.conn_id, http.SseFrame.data(now.clone()))
+        st.with { mut s => s.watched.push(Watched { conn: meta.conn_id, path, sent: now }) }
+        .Sse { head: http.ResponseHead.sse(), config: http.SseConfig { heartbeat_ms: 15_000 } }
+    }
+
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        if meta.route_id == EVENTS_ROUTE {
+            st.with { mut s => s.watched.retain({ w => w.conn != meta.conn_id }) }
+        }
+    }
+
+    fn on_tick(_now_ms: u64) -> http.TickAction {
+        st.with { mut s => {
+            if s.watched.len() > 0 {
+                let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
+                let build = build_of(started, web)
+                for i in 0..s.watched.len() {
+                    let now = now_text(build, root, s.watched[i].path, rules)
+                    if now != s.watched[i].sent && http.SseHub.push_to(s.watched[i].conn, http.SseFrame.data(now.clone())) { s.watched[i].sent = now }
+                }
+            }
+            let file = stamp(exe)
+            // A file that changed since the last tick may still be written to.
+            let ready = file.len() > 0 && file != started && file != s.refused && file == s.seen
+            s.seen = file.clone()
+            if !ready { return .Continue }
+            if starts(exe) { return .Stop }
+            s.refused = file
+            std.sys.Stdio.eprintln("paper: the new build does not start; staying with this one")
+            .Continue
+        } }
+    }
+}
+
+priv fn now_text(build: str, root: str, path: str, rules: Rules) -> str needs { std.sys.Fs } {
+    std.json.encode(Now { build: build.clone(), rev: if path.len() > 0 { rev_of(root, path, rules) } else { "" } })
+}
+
+/// Whether the program at `exe` runs at all.
+priv fn starts(exe: str) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(exe)
+    c.args = ["--check"]
+    c.timeout_ns = 3_000_000_000
+    try { let _ = std.sys.Process.run(c)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+}

@@ -1,0 +1,58 @@
+namespace paper
+
+fn cut(line: str, cols: u64) -> Vec<str> {
+    let cuts: Vec<u64> = []
+    let _ = breaks(line, cols, mut cuts)
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for c in cuts { out.push(line[from..c].clone()); from = c }
+    out.push(line[from..line.len()].clone())
+    out
+}
+
+test "a line breaks after blanks, and inside a word only when it must" {
+    assert cut("one two three", 8) == ["one two ", "three"]
+    assert cut("one two", 7) == ["one two"]
+    assert cut("one two", 3) == ["one ", "two"]
+    assert cut("abcdefgh", 3) == ["abc", "def", "gh"]
+    assert cut("", 5) == [""]
+    // The indent repeats on the next rows and takes its columns there.
+    assert cut("  aa bb cc", 5) == ["  aa ", "bb ", "cc"]
+}
+
+test "columns are counted as they look" {
+    assert cut("привет мир", 7) == ["привет ", "мир"]
+    assert cut("漢字漢字", 4) == ["漢字", "漢字"]
+    assert cut("a\tb c", 5) == ["a\tb ", "c"]
+    assert cut("👩‍💻👩‍💻", 2) == ["👩‍💻", "👩‍💻"]
+}
+
+test "rows know their lines and lose no text" {
+    let text = "short\nlet value = \"a long string that wraps\"\n\nend\n"
+    let d = Doc.new("a.ts", "1", lang_of("a.ts"), [], text.clone())
+    d.wrap_to(20)
+    let rows = d.tops[d.lines()]
+    let all = d.wrapped(0, rows)
+    assert all.nums == [1, 2, 2, 3, 4]
+    assert d.line_of(2) == 1 && d.line_of(3) == 2 && d.tops[2] == 3
+    // The color of the string goes on in its second row.
+    assert all.rows[2].starts_with("<span class=\"t-string\">")
+    for from in 0..rows {
+        let part = d.wrapped(from, from + 1)
+        assert part.rows[0] == all.rows[from]
+        assert part.cont == (from == 2)
+    }
+}
+
+test "a line past the display limit is whole when wrapped" {
+    let long = ""
+    for _ in 0..30_000 { long.push("ab ") }
+    let d = Doc.new("a.ts", "1", lang_of("a.ts"), [], "$long\nx\n")
+    d.wrap_to(100)
+    let rows = d.tops[d.lines()]
+    assert rows > 900
+    assert d.wrapped(rows - 1, rows).nums == [2]
+    let size: u64 = 0
+    for r in d.wrapped(0, rows - 1).rows { for i in 0..r.len() { if r.byte(i) == ' ' { size += 1 } } }
+    assert size >= 30_000
+}

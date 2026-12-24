@@ -1,0 +1,188 @@
+/// Diagrams that are pictures rather than graphs. Each kind is read from its lines and placed here, on the server;
+/// the browser gets blocks and lines as in a graph, and marks: shapes and texts that stay where they are.
+namespace paper
+
+/// A line of the source: its number, how far it is indented and its text.
+struct Row { at: u64, indent: u64, text: str }
+
+/// `kind` is `path` (with `d`), `rect` (`x`, `y` is the corner) or `text` (`x`, `y` is its middle, or the side named in `look`).
+@derive(std.Json)
+pub struct Mark { pub kind: str, pub look: str, pub tone: u64, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub d: str, pub text: str }
+
+const TONES: u64 = 8
+
+fn tone_at(i: u64) -> u64 { i % TONES + 1 }
+
+/// The kind a header names; empty when it is not one of these.
+fn scene_kind(word: str) -> str {
+    match word {
+        "pie" | "gantt" | "timeline" | "journey" | "mindmap" | "kanban" | "sankey" | "packet" | "radar" | "treemap" | "block" | "architecture" => word.clone(),
+        "sankey-beta" => "sankey",
+        "packet-beta" => "packet",
+        "radar-beta" => "radar",
+        "treemap-beta" => "treemap",
+        "block-beta" => "block",
+        "architecture-beta" => "architecture",
+        "quadrantChart" => "quadrant",
+        "xychart" | "xychart-beta" => "xychart",
+        "gitGraph" => "git",
+        "requirementDiagram" | "requirement" => "requirement",
+        "C4Context" | "C4Container" | "C4Component" | "C4Dynamic" | "C4Deployment" => "c4",
+        _ => "",
+    }
+}
+
+/// Lines that only name the picture or color it. In kinds made of free text every line is content.
+fn scene_aside(mut d: Diagram, line: str) -> bool {
+    match d.kind { "mindmap" | "kanban" | "sankey" => return false, _ => () }
+    for word in ["title ", "title:"] {
+        if line.starts_with(word) { d.title = label_of(line[word.len()..line.len()].clone(), 80); return true }
+    }
+    if line == "title" || line.starts_with("accTitle") || line.starts_with("accDescr") { return true }
+    match d.kind {
+        "treemap" | "quadrant" | "requirement" | "block" => line.starts_with("classDef ") || line.starts_with("style ") || (line.starts_with("class ") && d.kind != "treemap"),
+        _ => false,
+    }
+}
+
+/// Reads and places a scene. Gives the number of the first line that was not understood, or 0.
+fn read_scene(mut d: Diagram, rows: Vec<Row>, head: str) -> u64 {
+    d.placed = true
+    match d.kind {
+        "pie" => read_pie(mut d, rows, head),
+        "quadrant" => read_quadrant(mut d, rows),
+        "xychart" => read_xychart(mut d, rows, head),
+        "radar" => read_radar(mut d, rows),
+        "sankey" => read_sankey(mut d, rows),
+        "treemap" => read_treemap(mut d, rows),
+        "packet" => read_packet(mut d, rows),
+        "gantt" => read_gantt(mut d, rows),
+        "timeline" => read_timeline(mut d, rows, head),
+        "journey" => read_journey(mut d, rows),
+        "mindmap" => read_mindmap(mut d, rows),
+        "kanban" => read_kanban(mut d, rows),
+        "git" => read_git(mut d, rows, head),
+        "requirement" => read_requirement(mut d, rows),
+        "block" => read_block(mut d, rows),
+        "architecture" => read_architecture(mut d, rows),
+        _ => read_c4(mut d, rows),
+    }
+}
+
+// ── marks ──
+
+fn add_path(mut d: Diagram, look: str, tone: u64, path: str) {
+    d.marks.push(Mark { kind: "path", look: look.clone(), tone, x: 0, y: 0, w: 0, h: 0, d: path.clone(), text: "" })
+}
+
+fn add_rect(mut d: Diagram, look: str, tone: u64, x: i64, y: i64, w: i64, h: i64) {
+    d.marks.push(Mark { kind: "rect", look: look.clone(), tone, x, y, w: std.num.max(w, 1), h: std.num.max(h, 1), d: "", text: "" })
+}
+
+fn add_text(mut d: Diagram, look: str, x: i64, y: i64, text: str) {
+    if text.len() > 0 { d.marks.push(Mark { kind: "text", look: look.clone(), tone: 0, x, y, w: 0, h: 0, d: "", text: text.clone() }) }
+}
+
+/// Colored squares with names, from `x`, `y` down. Gives the width they take.
+fn add_legend(mut d: Diagram, x: i64, y: i64, names: Vec<str>) -> i64 {
+    let wide: i64 = 0
+    for i in 0..names.len() {
+        let top = y + i.to_i64() * 22
+        add_rect(mut d, "area", tone_at(i), x, top, 14, 14)
+        add_text(mut d, "left", x + 22, top + 7, names[i])
+        wide = std.num.max(wide, text_size(names[i]).0 + 22)
+    }
+    wide
+}
+
+/// A block of its own size at a place, not yet in any group.
+fn add_block(mut d: Diagram, label: str, shape: str, tone: u64) -> u64 {
+    d.nodes.push(Node { id: "${d.nodes.len()}", label: label.clone(), shape: shape.clone(), rows: [], group: NONE, x: 0, y: 0, w: 0, h: 0, tone })
+    let n = d.nodes.len() - 1
+    size_node(mut d.nodes[n])
+    n
+}
+
+/// How much of the picture marks and blocks take, so that the browser can fit it.
+fn extent(mut d: Diagram, wide: i64, tall: i64) {
+    d.wide = wide
+    d.tall = tall
+}
+
+// ── reading ──
+
+/// Splits at `sep` outside quotes and brackets.
+fn pieces(s: str, sep: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let depth: i64 = 0
+    let quoted = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        if b == '[' || b == '(' || b == '{' { depth += 1 }
+        if b == ']' || b == ')' || b == '}' { depth -= 1 }
+        if b == sep && depth <= 0 { out.push(s[from..i].trim().clone()); from = i + 1 }
+    }
+    out.push(s[from..s.len()].trim().clone())
+    out
+}
+
+fn bare(s: str) -> str {
+    let t = s.trim().clone()
+    if t.len() >= 2 && ((t.starts_with("\"") && t.ends_with("\"")) || (t.starts_with("'") && t.ends_with("'"))) { return t[1..t.len() - 1].trim().clone() }
+    t
+}
+
+fn real_of(s: str) -> Option<f64> {
+    let t = s.trim().clone()
+    if t.starts_with("+") { t = t[1..t.len()].clone() }
+    if t.starts_with(".") { t = "0$t" }
+    if t.starts_with("-.") { t = "-0${t[1..t.len()]}" }
+    if t.len() == 0 || t.len() > 24 { return .None }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if !(b >= '0' && b <= '9') && b != '.' && b != '-' && b != 'e' && b != 'E' && b != '+' { return .None }
+    }
+    let v = std.num.parse_f64(t) ?? return .None
+    if v > 1.0e12 || v < -1.0e12 || v != v { return .None }
+    .Some(v)
+}
+
+/// A count written with digits only.
+fn count_of(s: str) -> Option<i64> {
+    let t = s.trim().clone()
+    if t.len() == 0 || t.len() > 9 { return .None }
+    let v: i64 = 0
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b < '0' || b > '9' { return .None }
+        v = v * 10 + (b - '0').to_i64()
+    }
+    .Some(v)
+}
+
+/// Up to two digits after the point, without idle zeros. Also how numbers go into paths.
+fn show_num(v: f64) -> str {
+    let all = std.f64.round(v * 100.0).to_i64()
+    let sign = if all < 0 { "-" } else { "" }
+    if all < 0 { all = -all }
+    let part = all % 100
+    if part == 0 { return "$sign${all / 100}" }
+    if part % 10 == 0 { return "$sign${all / 100}.${part / 10}" }
+    if part < 10 { return "$sign${all / 100}.0$part" }
+    "$sign${all / 100}.$part"
+}
+
+fn dot(x: f64, y: f64) -> str { "${show_num(x)},${show_num(y)}" }
+
+fn ring(x: i64, y: i64, r: i64) -> str { "M${x - r},${y}a$r,$r 0 1 0 ${r * 2},0a$r,$r 0 1 0 ${-r * 2},0Z" }
+
+/// A round step that cuts `span` into about five parts.
+fn nice_step(span: f64) -> f64 {
+    if span <= 0.0 { return 1.0 }
+    let unit = std.f64.pow(10.0, std.f64.floor(std.f64.log10(span / 5.0)))
+    let rest = span / 5.0 / unit
+    unit * (if rest <= 1.0 { 1.0 } else if rest <= 2.0 { 2.0 } else if rest <= 5.0 { 5.0 } else { 10.0 })
+}

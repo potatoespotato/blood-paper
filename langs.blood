@@ -1,0 +1,216 @@
+/// The languages files are colored in. To add one, add an entry to `languages`: file names, Markdown
+/// fences, the language menu and the color settings all follow from it.
+namespace paper
+
+@derive(Copy, Eq)
+pub enum Engine {
+    /// Shown without colors.
+    Plain,
+    /// Colored by the `syntax` package, which must know the `id`.
+    Rich,
+    /// Colored by the generic lexer from the fields of `Lang`.
+    Table,
+    Markup,
+    Docker,
+    Make,
+    Just,
+}
+
+/// Lists in `str` fields are words separated by spaces.
+pub struct Lang {
+    /// Names the language in settings and in `data-lang`: lower-case letters, digits and `-`.
+    pub id: str,
+    pub engine: Engine = .Table,
+    /// Extensions without the dot.
+    pub exts: str = "",
+    /// Whole file names in lower case; `dockerfile` also covers `Dockerfile.dev`.
+    pub names: str = "",
+    /// Fence labels besides the id and the extensions.
+    pub fences: str = "",
+
+    // The rest is for `Engine.Table`.
+    pub words: str = "",
+    /// Whether keywords match in any case, as in SQL.
+    pub any_case: bool = false,
+    /// Words that start a comment to the end of the line. `#` counts only after a space or at the line's start.
+    pub comment: str = "//",
+    pub block_open: str = "",
+    pub block_close: str = "",
+    pub quotes: str = "\"'",
+    /// The quote of strings that span lines and have no escapes; `raw_close` is set when they end with another one.
+    pub raw_quote: str = "",
+    pub raw_close: str = "",
+    /// A comment that is meant for tools, such as `#, fuzzy`.
+    pub note: str = "",
+    /// Whether `%s`, `%(name)s` and `{name}` stand out inside strings.
+    pub placeholders: bool = false,
+    /// What makes the rest of the line a string.
+    pub line_string: str = "",
+    /// Characters besides letters, digits and `_` that a word may hold, and may start with.
+    pub inside_word: str = "",
+    pub word_start: str = "",
+    /// The character after a key, as in `key: value`; the words that are not keys then have the group `plain`.
+    pub key_mark: str = "",
+    /// Whether a key needs a space after its mark.
+    pub key_space: bool = false,
+    pub plain: str = "",
+    /// Whether a line that begins with `[` is a section title.
+    pub sections: bool = false,
+    /// Whether `#fff` is a number.
+    pub hash_numbers: bool = false,
+}
+
+pub fn languages() -> Vec<Lang> {
+    [
+        Lang { id: "python", engine: .Rich, exts: "py pyi", fences: "python3" },
+        Lang { id: "typescript", engine: .Rich, exts: "ts mts cts" },
+        Lang { id: "javascript", engine: .Rich, exts: "js mjs cjs", fences: "node" },
+        Lang { id: "tsx", engine: .Rich, exts: "tsx" },
+        Lang { id: "jsx", engine: .Rich, exts: "jsx" },
+        Lang { id: "rust", engine: .Rich, exts: "rs" },
+        Lang {
+            id: "go", exts: "go", fences: "golang", block_open: "/*", block_close: "*/", raw_quote: "`",
+            words: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var",
+        },
+        Lang {
+            id: "java", exts: "java scala groovy gradle dart tsp", block_open: "/*", block_close: "*/", raw_quote: "\"\"\"", word_start: "@",
+            words: "abstract as break case catch class const continue data default def do else enum extends final finally for if implements import in instanceof interface internal is namespace new object operator override package private protected public record return sealed static super switch synchronized this throw throws trait try using val var void volatile when while with yield async await",
+        },
+        Lang {
+            id: "kotlin", exts: "kt kts", block_open: "/*", block_close: "*/", raw_quote: "\"\"\"", word_start: "@",
+            words: "abstract actual annotation as break by catch class companion const constructor continue crossinline data do else enum expect external final finally for fun get if import in infix init inline inner interface internal is lateinit noinline object open operator out override package private protected public reified return sealed set super suspend tailrec this throw try typealias val value var vararg when where while",
+        },
+        Lang {
+            id: "csharp", exts: "cs csx", fences: "c#", block_open: "/*", block_close: "*/", raw_quote: "\"\"\"",
+            words: "abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern finally fixed float for foreach get global goto if implicit in init int interface internal is lock long nameof namespace new object operator out override params partial private protected public readonly record ref required return sbyte sealed set short sizeof stackalloc static string struct switch this throw try typeof uint ulong unchecked unsafe ushort using var virtual void volatile when where while with yield",
+        },
+        Lang {
+            id: "zig", exts: "zig zon", line_string: "\\\\", word_start: "@",
+            words: "align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline noalias nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while",
+        },
+        Lang {
+            id: "lua", exts: "lua luau rockspec", comment: "--", block_open: "--[[", block_close: "]]", raw_quote: "[[", raw_close: "]]",
+            words: "and break do else elseif end for function goto if in local not or repeat return then until while",
+        },
+        Lang {
+            id: "proto", exts: "proto", fences: "protobuf", block_open: "/*", block_close: "*/",
+            words: "syntax edition package import option message enum service rpc returns stream repeated optional required oneof map reserved extensions extend public weak double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string bytes",
+        },
+        Lang {
+            id: "graphql", exts: "graphql gql graphqls", comment: "#", raw_quote: "\"\"\"", word_start: "@$$",
+            words: "query mutation subscription fragment on type input enum interface union scalar schema directive extend implements repeatable",
+        },
+        Lang {
+            id: "terraform", exts: "tf tfvars hcl", fences: "opentofu", comment: "# //", block_open: "/*", block_close: "*/", key_mark: "=",
+            words: "resource data variable output locals module provider terraform moved import removed check backend required_providers lifecycle provisioner connection dynamic for_each count depends_on for in if var local each self path",
+        },
+        Lang {
+            id: "nginx", names: "nginx.conf", exts: "nginx nginxconf", comment: "#", word_start: "$$",
+            words: "http server location upstream events stream map geo types if set return rewrite break last include listen server_name root alias index try_files error_page error_log access_log log_format proxy_pass proxy_set_header proxy_http_version proxy_read_timeout proxy_send_timeout proxy_connect_timeout proxy_buffering proxy_redirect grpc_pass grpc_set_header grpc_read_timeout fastcgi_pass fastcgi_param uwsgi_pass add_header expires gzip gzip_types client_max_body_size keepalive keepalive_timeout ssl_certificate ssl_certificate_key ssl_protocols ssl_ciphers ssl_session_cache resolver allow deny auth_basic auth_basic_user_file limit_req limit_req_zone user worker_processes worker_connections pid default_type sendfile",
+        },
+        Lang { id: "c", engine: .Rich, exts: "c h cc cpp cxx hpp m mm", fences: "c++ objectivec objective-c" },
+        Lang { id: "swift", engine: .Rich, exts: "swift" },
+        Lang { id: "blood", engine: .Rich, exts: "blood" },
+        Lang { id: "shell", engine: .Rich, exts: "sh bash zsh fish", fences: "console" },
+        Lang {
+            id: "make", engine: .Make, exts: "mk mak", names: "makefile gnumakefile", fences: "makefile",
+            words: "include -include sinclude ifeq ifneq ifdef ifndef else endif define endef export unexport override private vpath undefine",
+        },
+        Lang {
+            id: "just", engine: .Just, exts: "just", names: "justfile .justfile",
+            words: "set alias import mod export unexport",
+        },
+        Lang {
+            id: "po", exts: "po pot", fences: "gettext", comment: "#", note: "#,", placeholders: true,
+            words: "msgid msgstr msgctxt msgid_plural domain",
+        },
+        Lang {
+            id: "docker", engine: .Docker, exts: "dockerfile", names: "dockerfile containerfile",
+            words: "from run cmd label maintainer expose env add copy entrypoint volume user workdir arg onbuild stopsignal healthcheck shell",
+        },
+        Lang { id: "sql", engine: .Rich, exts: "sql", fences: "sqlite postgres postgresql mysql" },
+        Lang { id: "json", engine: .Rich, exts: "json jsonl ndjson" },
+        Lang { id: "yaml", exts: "yaml yml", comment: "#", inside_word: "-.", key_mark: ":", key_space: true, plain: "string" },
+        Lang { id: "toml", exts: "toml ini conf cfg env properties", comment: "#", inside_word: "-.", key_mark: "=", sections: true },
+        css_lang(),
+        Lang { id: "markup", engine: .Markup, exts: "html htm xml svg vue svelte" },
+        Lang { id: "diff", engine: .Rich, exts: "diff patch" },
+    ]
+}
+
+/// Also colors `<style>` in markup.
+pub fn css_lang() -> Lang {
+    Lang {
+        id: "css", exts: "css scss less", block_open: "/*", block_close: "*/", inside_word: "-.", word_start: "@-",
+        key_mark: ":", hash_numbers: true,
+    }
+}
+
+pub fn no_lang() -> Lang { Lang { id: "", engine: .Plain } }
+
+/// Whether `list`, words separated by single spaces, holds `word`.
+pub fn in_list(list: str, word: str) -> bool {
+    let n = word.len()
+    if n == 0 || word.contains(" ") { return false }
+    let at: u64 = 0
+    while at + n <= list.len() {
+        let found = list.find_from(word, at) ?? return false
+        if (found == 0 || list.byte(found - 1) == ' ') && (found + n == list.len() || list.byte(found + n) == ' ') { return true }
+        at = found + 1
+    }
+    false
+}
+
+pub fn lang_by_id(id: str) -> Option<Lang> {
+    for l in languages() { if l.id == id { return .Some(l.clone()) } }
+    .None
+}
+
+/// The language a path's name implies. A whole name beats the extension, and that beats a known first part.
+pub fn lang_of(path: str) -> Lang {
+    let all = languages()
+    let name = std.text.ascii_lower_str(base_name(path))
+    let ext = ext_of(path)
+    for l in all { if in_list(l.names, name) { return l.clone() } }
+    for l in all { if in_list(l.exts, ext) { return l.clone() } }
+    let first = name[0..name.find(".") ?? name.len()].clone()
+    for l in all { if in_list(l.names, first) { return l.clone() } }
+    no_lang()
+}
+
+/// The language for a Markdown fence label.
+pub fn lang_of_fence(label: str) -> Lang {
+    let name = std.text.ascii_lower_str(label.trim())
+    for l in languages() {
+        if l.id == name || in_list(l.fences, name) || in_list(l.exts, name) || in_list(l.names, name) { return l.clone() }
+    }
+    no_lang()
+}
+
+/// What a language chosen for `path` applies to: `*.conf`, or the whole name when the extension says nothing.
+pub fn pattern_of(path: str) -> str {
+    let name = std.text.ascii_lower_str(base_name(path))
+    let dot = name.find(".") ?? 0
+    let by_name = false
+    for l in languages() { if in_list(l.names, name[0..name.find(".") ?? name.len()]) { by_name = true } }
+    if dot == 0 || by_name { name } else { "*.${ext_of(path)}" }
+}
+
+/// The user's own choices from the settings. `map` is the `languages` object, from a pattern to a language id
+/// or `text`; `own` comes from `words`, and `stamp` changes with it.
+pub struct Rules { pub map: std.json.Value, pub own: Vec<OwnWord>, pub stamp: u64 }
+
+pub fn Rules.parse(prefs: str) -> Rules {
+    // Without readable settings every color follows from the file itself.
+    let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(prefs), 16)? } catch { std.json.Bad { .. } => .Null }
+    let words = all.get("words") ?? std.json.Value.Null
+    let own = own_words(words)
+    Rules { map: all.get("languages") ?? std.json.Value.Null, own, stamp: if own.len() == 0 { 0 } else { std.hash.fnv1a(std.bytes.of_str(std.json.encode(words))) } }
+}
+
+pub fn Rules.lang(r: Rules, path: str) -> Lang {
+    match try r.map.get(pattern_of(path)) {
+        .Ok(.Str { value }) => if value == "text" { no_lang() } else { lang_by_id(value) ?? lang_of(path) },
+        _ => lang_of(path),
+    }
+}

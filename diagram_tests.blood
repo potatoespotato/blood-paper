@@ -1,0 +1,160 @@
+namespace paper
+
+fn read(text: str) -> Diagram fails { Unread } { read_diagram(text)? }
+
+fn bad_line(text: str) -> u64 { try { let _ = read_diagram(text)?; 999 } catch { Unread { line, .. } => line } }
+
+fn placed(text: str) -> Diagram fails { Unread } {
+    let d = read_diagram(text)?
+    assert place(mut d)
+    // No node may lie on another.
+    for i in 0..d.nodes.len() { for j in 0..i {
+        let a = d.nodes[i].clone()
+        let b = d.nodes[j].clone()
+        let dx = if a.x > b.x { a.x - b.x } else { b.x - a.x }
+        let dy = if a.y > b.y { a.y - b.y } else { b.y - a.y }
+        assert dx * 2 >= a.w + b.w || dy * 2 >= a.h + b.h
+    } }
+    d
+}
+
+test "nodes, shapes and arrows of a flowchart" {
+    let d = read("graph LR\n  A[Start] --> B{Ok?}\n  B -- yes --> C([Done]); B -->|no| A\n  C -.-> D((x)) ==> E & F\n  E <--> F --- G-1\n  classDef red fill:#f00\n")?
+    assert d.dir == "LR"
+    assert d.nodes.len() == 7
+    assert d.nodes[1].label == "Ok?" && d.nodes[1].shape == "diamond"
+    assert d.nodes[2].shape == "stadium" && d.nodes[6].id == "G-1"
+    assert d.edges[1].label == "yes" && d.edges[2].label == "no"
+    assert d.edges[3].line == "dotted" && d.edges[4].line == "thick" && d.edges[5].line == "thick"
+    assert d.edges[6].start == "arrow" && d.edges[6].end == "arrow" && d.edges[7].end == ""
+}
+
+test "labels lose quotes and markup and wrap" {
+    let d = read("flowchart TD\nA[\"a (b) [c]<br/>second\"] -. why .-> B[\"one two three four five six seven\"]")?
+    assert d.nodes[0].label == "a (b) [c]\nsecond"
+    assert d.edges[0].label == "why" && d.edges[0].line == "dotted"
+    assert d.nodes[1].label == "one two three four five six\nseven"
+}
+
+test "layers follow the arrows and a cycle does no harm" {
+    let d = placed("graph TD\nA --> B --> C --> A\nA --> C\nD --> C")?
+    assert d.nodes[0].y < d.nodes[1].y && d.nodes[1].y < d.nodes[2].y
+    assert d.nodes[3].y == d.nodes[1].y
+    assert d.edges[3].via.len() == 1
+    let l = placed("graph RL\nA --> B")?
+    assert l.nodes[0].x > l.nodes[1].x && l.nodes[0].y == l.nodes[1].y
+}
+
+test "a group keeps its nodes together and can be an end of an arrow" {
+    let d = placed("graph TD\nX --> one\nsubgraph one [First]\n  direction LR\n  A --> B\n  subgraph two\n    C\n  end\nend\nB --> Y\none --> Y")?
+    assert d.nodes.len() == 5 && d.groups.len() == 2
+    assert d.groups[0].label == "First" && d.groups[1].parent == 0
+    assert d.edges[0].to == 5
+    assert d.nodes[1].x < d.nodes[2].x && d.nodes[1].y == d.nodes[2].y
+}
+
+test "ER diagrams have marks at both ends" {
+    let d = placed("erDiagram\n%% note\nUSER ||--o{ ORDER : \"places many\"\nORDER }|..|| ITEM : has\nPROJECT ||--o{ PROJECT : parent\nUSER {\n  int id PK\n  string name \"full name\"\n}\n")?
+    assert d.nodes.len() == 4 && d.nodes[0].rows == ["int id PK", "string name full name"]
+    assert d.edges[0].start == "one" && d.edges[0].end == "zero-many" && d.edges[0].label == "places many"
+    assert d.edges[1].start == "many" && d.edges[1].line == "dotted"
+    assert d.edges[2].from == d.edges[2].to
+}
+
+test "steps of a sequence" {
+    let d = read("sequenceDiagram\nautonumber\nactor U as User\nU->>+API: get /x: now\nalt found\nAPI-->>-U: 200\nelse\nAPI--xU: 404\nend\nNote over U,API: done\n")?
+    assert d.numbered && d.people.len() == 2 && d.people[0].label == "User" && d.people[0].actor
+    let kinds = ""
+    for s in d.steps { kinds.push(s.kind); kinds.push(" ") }
+    assert kinds == "message on open message off else message close over "
+    assert d.steps[0].text == "get /x: now" && d.steps[3].line == "dotted" && d.steps[6].head == "cross"
+}
+
+test "states, their groups and notes" {
+    let d = placed("%%{init: {\n  'theme': 'dark'\n}}%%\nstateDiagram-v2\n[*] --> Idle\nIdle --> Work : start: now\nstate Work {\n  direction LR\n  [*] --> Load\n  Load --> [*]\n}\nstate \"All done\" as Done\nstate pick <<choice>>\nWork --> pick\npick --> Done\nDone --> [*]\nIdle : waits for you\nnote right of Done\n  two\n  lines\nend note\n")?
+    assert d.groups.len() == 1 && d.groups[0].dir == "LR"
+    assert d.nodes[0].shape == "start" && d.nodes[1].label == "waits for you"
+    assert d.edges[1].label == "start: now" && d.edges[1].to == d.nodes.len()
+    let shapes = ""
+    for n in d.nodes { shapes.push(n.shape); shapes.push(" "); if n.shape == "note" { assert n.label == "two\nlines" } }
+    assert shapes == "start round start round stop round diamond stop note "
+}
+
+test "classes, members and relations" {
+    let d = placed("classDiagram\nclass Animal {\n  <<interface>>\n  +run() void\n  +int age\n}\nAnimal <|-- Dog\nDog \"1\" *-- \"0..n\" Leg : has\nDog o-- Tail\nDog ..> Food : eats\nCat ..|> Animal\nBox~T~ : +List~int~ items\nnote for Dog \"good\"\nnamespace zoo {\n  class Lion\n}\n")?
+    assert d.nodes[0].label == "«interface»\nAnimal" && d.nodes[0].rows == ["+int age", "", "+run() void"]
+    assert d.edges[0].start == "triangle" && d.edges[1].start == "diamond-full" && d.edges[2].start == "diamond"
+    assert d.edges[1].near == "1" && d.edges[1].far == "0..n" && d.edges[1].label == "has"
+    assert d.edges[3].end == "arrow" && d.edges[3].line == "dotted" && d.edges[4].end == "triangle"
+    for n in d.nodes { if n.id == "Box" { assert n.label == "Box<T>" && n.rows == ["+List<int> items"] } }
+    assert d.groups.len() == 1
+}
+
+test "the note names a kind that is not drawn, safely" {
+    assert render_diagram("zenuml\ntitle x").contains("«zenuml»")
+    assert !render_diagram("<img/src=x>\n").contains("<img")
+}
+
+test "a line that is not understood is named" {
+    assert bad_line("zenuml\n\"a\": 1") == 0
+    assert bad_line("graph TD\nA --> B\nA --> [") == 3
+    assert bad_line("sequenceDiagram\nend") == 2
+    assert bad_line("erDiagram\nA what B C") == 2
+    assert bad_line("") == 0
+    assert bad_line("stateDiagram\nA --> B\n--") == 3
+    assert bad_line("classDiagram\nwhat is this") == 2
+}
+
+test "a diagram file is drawn whole, or shown with the reason" {
+    assert kind_of("a/b.mmd") == "diagram"
+    assert render_diagram("graph TD\nA[\"<b>x</b> & y\"] --> B").starts_with("<div class=\"diagram\" data-diagram=")
+    let bad = render_diagram("graph TD\nA --> [<script>")
+    assert bad.contains("diagram-note") && !bad.contains("<script>")
+}
+
+test "broken text never stops the server" {
+    let bits = ["A", "[", "]", "((", "))", "{", "}", "-->", "--", "-.", ".->", "==>", "|", "\"", "&", ";", "\n", " ", "subgraph g\n", "end\n", "g", "B", ":::", "я", "o{", "||--o{", " : ", "Note over A", "->>", "+", "loop x\n", "~~~", "<", "@", "[*]", "state ", "note right of ", "class ", "<|--", "~", "<<", ">>", ":", "as ", "namespace "]
+    let seed: u64 = 7
+    for round in 0..1500 {
+        let text = match round % 5 { 3 => "stateDiagram-v2\n", 4 => "classDiagram\n", 0 => "graph TD\n", 1 => "erDiagram\n", _ => "sequenceDiagram\n" }
+        for _ in 0..2 + round % 23 {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            text.push(bits[seed / 65_536 % bits.len()])
+        }
+        try { let d = read_diagram(text)?; let _ = place(mut d) } catch { Unread { .. } => () }
+    }
+}
+
+test "a large tangled graph is placed" {
+    let text = "graph TD\n"
+    for i in 0..150 { text.push("N$i --> N${(i * 7 + 3) % 150}\nN$i --> N${(i * 3 + 1) % 150}\n") }
+    let d = read(text)?
+    assert d.nodes.len() == 150
+    let _ = place(mut d)
+}
+
+test "a chain stands straight over the node it leads to inside a group" {
+    let d = placed("graph TB\nA[Browser] --> B\nsubgraph one\nB[Nginx]\nend\nsubgraph pods\nC[Api]\nD[A much wider worker]\nE[Cron]\nend\nB --> C\nC -->|first| F\nC -->|second label| G\nD -->|third label| F\nD -->|fourth label| G\nE -->|fifth label| F\nE -->|sixth label| G\nsubgraph data\nF\nG\nend\n")?
+    let x: Vec<i64> = []
+    for id in ["A", "B", "C"] { for n in d.nodes { if n.id == id { x.push(n.x) } } }
+    assert (x[0] - x[1]).abs() <= 1 && (x[1] - x[2]).abs() <= 1
+}
+
+test "small print has no tags" {
+    let d = placed("graph TB\nA[\"one<br/><small>two</small>\"]\n")?
+    assert d.nodes[0].label == "one\ntwo"
+}
+
+test "blocks that hang on one other stand in columns" {
+    let text = "graph TD\nR --> H\nR --> X\nX --> H\n"
+    for i in 0..8 { text.push("H -->|label $i| L$i\n") }
+    let d = placed(text)?
+    assert d.groups.len() == 2 && d.groups[0].dir == "stack" && d.groups[0].inset > 60
+    let first = d.nodes[3].clone()
+    for i in 4..7 { assert d.nodes[i].x == first.x && d.nodes[i].y > d.nodes[i - 1].y }
+    assert d.nodes[7].x != first.x
+    // Two are no column, other marks do not mix, and sideways layers are columns already.
+    assert placed("graph TD\nH --> A\nH --> B\n")?.groups.len() == 0
+    assert placed("graph TD\nH --> A\nH --> B\nH --- C\n")?.groups.len() == 0
+    assert placed("graph LR\nH --> A\nH --> B\nH --> C\n")?.groups.len() == 0
+}

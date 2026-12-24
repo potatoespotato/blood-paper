@@ -1,0 +1,532 @@
+/// Pictures of systems: requirements, C4, blocks in a grid and architecture. Requirements and C4 are placed in layers
+/// like flowcharts, blocks where their grid says, services on the sides their lines name.
+namespace paper
+
+// ── requirements ──
+
+priv fn add_rows(mut n: Node, name: str, value: str) {
+    let first = true
+    for line in label_of(value, 34).lines() {
+        n.rows.push(if first { "$name: $line" } else { "  $line" })
+        first = false
+    }
+}
+
+fn read_requirement(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    d.placed = false
+    let open = NONE
+    for r in rows {
+        if open != NONE {
+            if r.text == "}" { open = NONE; continue }
+            let cut = r.text.find(":") ?? return r.at
+            let name = match r.text[0..cut].trim() { "id" => "id", "text" => "text", "risk" => "risk", "verifymethod" | "verifyMethod" => "verify", "type" => "type", "docref" | "docRef" => "doc", _ => return r.at }
+            if d.nodes[open].rows.len() > 60 { return r.at }
+            add_rows(mut d.nodes[open], name, r.text[cut + 1..r.text.len()].clone())
+            continue
+        }
+        let words = words_of(r.text)
+        if words[0] == "direction" { if words.len() > 1 { d.dir = direction(words[1]) }; continue }
+        if r.text.ends_with("{") {
+            let kind = match words[0] {
+                "requirement" => "Requirement",
+                "functionalRequirement" => "Functional Requirement",
+                "interfaceRequirement" => "Interface Requirement",
+                "performanceRequirement" => "Performance Requirement",
+                "physicalRequirement" => "Physical Requirement",
+                "designConstraint" => "Design Constraint",
+                "element" => "Element",
+                _ => return r.at,
+            }
+            let name = bare(plain(rest_of(r.text[0..r.text.len() - 1].clone(), words[0])))
+            if name.len() == 0 { return r.at }
+            let n = node_at(mut d, name)
+            d.nodes[n].label = "«$kind»\n${label_of(name, NODE_COLS)}"
+            d.nodes[n].shape = "entity"
+            d.nodes[n].tone = if words[0] == "element" { 2 } else { 1 }
+            open = n
+            continue
+        }
+        // `a - satisfies -> b`, or the other way round with `<-`.
+        let forth = r.text.find("->") ?? NONE
+        let back = r.text.find("<-") ?? NONE
+        if forth == NONE && back == NONE { return r.at }
+        let left = ""
+        let right = ""
+        let what = ""
+        if forth != NONE {
+            let dash = r.text.find(" - ") ?? return r.at
+            if dash + 3 > forth { return r.at }
+            left = r.text[0..dash].clone()
+            what = r.text[dash + 3..forth].clone()
+            right = r.text[forth + 2..r.text.len()].clone()
+        } else {
+            let dash = r.text.find_from(" - ", back + 2) ?? return r.at
+            right = r.text[0..back].clone()
+            what = r.text[back + 2..dash].clone()
+            left = r.text[dash + 3..r.text.len()].clone()
+        }
+        if bare(left).len() == 0 || bare(right).len() == 0 { return r.at }
+        let a = node_at(mut d, bare(left))
+        let b = node_at(mut d, bare(right))
+        let e = link_of(a, b, what.trim())
+        e.line = if what.trim() == "contains" { "solid" } else { "dotted" }
+        d.edges.push(e)
+    }
+    0
+}
+
+// ── C4 ──
+
+/// The fields of a call, without `$name=` ones.
+priv fn c4_fields(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in pieces(text, ',') { if !f.starts_with("$$") { out.push(bare(f)) } }
+    out
+}
+
+fn read_c4(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    d.placed = false
+    let open: Vec<u64> = []
+    for r in rows {
+        if r.text == "}" { if open.len() == 0 { return r.at }; let _done = open.pop() ?? NONE; continue }
+        if r.text == "{" { continue }
+        let from = r.text.find("(") ?? return r.at
+        let to = r.text.len()
+        while to > from && r.text.byte(to - 1) != ')' { to -= 1 }
+        if to == from { return r.at }
+        let name = r.text[0..from].trim().clone()
+        let f = c4_fields(r.text[from + 1..to - 1].clone())
+        if name.starts_with("Update") { continue }
+        for _ in f.len()..5 { f.push("") }
+        let group = if open.len() > 0 { open[open.len() - 1] } else { NONE }
+        if name.ends_with("Boundary") || name == "Deployment_Node" || name == "Node" || name == "Node_L" || name == "Node_R" {
+            if open.len() >= MAX_DEPTH || d.groups.len() >= MAX_NODES || f[0].len() == 0 { return r.at }
+            let kind = if f[2].len() > 0 { f[2].clone() } else { match name { "Enterprise_Boundary" => "enterprise", "System_Boundary" => "system", "Container_Boundary" => "container", _ => "" } }
+            let label = label_of(f[1], TEXT_COLS).replace("\n", " ")
+            d.groups.push(Group { id: f[0].clone(), label: if kind.len() > 0 { "$label [$kind]" } else { label }, parent: group, dir: "", inset: 0 })
+            open.push(d.groups.len() - 1)
+            continue
+        }
+        if name.starts_with("Rel") || name.starts_with("BiRel") {
+            let first: u64 = if name == "RelIndex" { 1 } else { 0 }
+            if f[first].len() == 0 || f[first + 1].len() == 0 { return r.at }
+            let a = node_at(mut d, f[first])
+            let b = node_at(mut d, f[first + 1])
+            let text = label_of(f[first + 2], NODE_COLS)
+            if f[first + 3].len() > 0 { text.push("\n[${f[first + 3]}]") }
+            let e = if name == "Rel_Back" { link_of(b, a, text) } else { link_of(a, b, text) }
+            if name.starts_with("BiRel") { e.start = "arrow" }
+            d.edges.push(e)
+            continue
+        }
+        let kind = name.replace("_Ext", "").replace("Db", "").replace("Queue", "")
+        let has_tech = match kind { "Container" | "Component" => true, "Person" | "System" => false, _ => return r.at }
+        if f[0].len() == 0 { return r.at }
+        let n = node_at(mut d, f[0])
+        let sign = if kind == "Person" { "👤 " } else if name.contains("Db") { "🛢 " } else if name.contains("Queue") { "⇶ " } else { "" }
+        d.nodes[n].label = "$sign${label_of(f[1], NODE_COLS)}"
+        d.nodes[n].shape = "entity"
+        d.nodes[n].group = group
+        d.nodes[n].tone = if name.contains("_Ext") { 0 } else { match kind { "Person" => 3, "System" => 1, "Container" => 5, _ => 6 } }
+        d.nodes[n].rows = ["[${if has_tech && f[2].len() > 0 { "$kind: ${f[2]}" } else { kind }}]"]
+        for line in label_of(if has_tech { f[3].clone() } else { f[2].clone() }, 34).lines() { d.nodes[n].rows.push(line.clone()) }
+    }
+    join_groups(mut d)
+    0
+}
+
+// ── blocks ──
+
+/// Items from here on are groups.
+const GROUPS: u64 = 500_000
+const GRID_GAP: i64 = 34
+
+/// `item` is NONE for an empty place.
+priv struct Cell { item: u64, span: i64 }
+
+/// `cols` is 0 when everything goes in one row.
+priv struct Grid { cols: i64, cells: Vec<Cell> }
+
+priv fn span_at(s: str, mut at: u64) -> i64 {
+    if !found(s, at, ":") || found(s, at, "::") { return 1 }
+    let from = at + 1
+    let end = from
+    while end < s.len() && s.byte(end) >= '0' && s.byte(end) <= '9' { end += 1 }
+    let .Some(n) = count_of(s[from..end].clone()) else { return 1 }
+    at = end
+    std.num.max(1, std.num.min(n, 60))
+}
+
+/// One item of a block line. None when it is not one.
+priv fn read_cell(mut d: Diagram, s: str, mut at: u64, mut grids: Vec<Grid>, own: u64) -> Option<u64> {
+    let from = at
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == ' ' || b == '\t' || b == '[' || b == '(' || b == '{' || b == '>' || b == '<' || b == '"' || b == ':' { break }
+        if found(s, at, "--") || found(s, at, "-.") || found(s, at, "==") || found(s, at, "~~~") { break }
+        at += 1
+    }
+    if at == from { return .None }
+    let id = s[from..at].clone()
+    if id == "space" {
+        let span = span_at(s, mut at)
+        grids[own].cells.push(Cell { item: NONE, span })
+        return .Some(NONE)
+    }
+    for g in 0..d.groups.len() { if d.groups[g].id == id { return .Some(GROUPS + g) } }
+    let known = d.nodes.len()
+    let n = node_at(mut d, id)
+    if found(s, at, "<[") {
+        let close = s.find_from("]>(", at) ?? return .None
+        let end = s.find_from(")", close) ?? return .None
+        d.nodes[n].label = label_of(s[at + 2..close].clone().replace("&nbsp;", " ").clone(), NODE_COLS)
+        let way = s[close + 3..end].trim().clone()
+        let first = pieces(way, ',')[0].clone()
+        d.nodes[n].shape = match first { "right" | "left" | "up" | "down" | "x" | "y" => "push-$first", _ => return .None }
+        at = end + 1
+    } else if !read_shape(mut d, s, mut at, n) { return .None }
+    let span = span_at(s, mut at)
+    if found(s, at, ":::") { while at < s.len() && s.byte(at) != ' ' { at += 1 } }
+    if n >= known {
+        d.nodes[n].group = if own == 0 { NONE } else { own - 1 }
+        grids[own].cells.push(Cell { item: n, span })
+    }
+    .Some(n)
+}
+
+fn read_block(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let grids: Vec<Grid> = [Grid { cols: 0, cells: [] }]
+    let open: Vec<u64> = [0]
+    for r in rows {
+        let words = words_of(r.text)
+        let own = open[open.len() - 1]
+        if words[0] == "columns" {
+            let n = if words.len() > 1 { words[1].clone() } else { "" }
+            if n == "auto" { grids[own].cols = 0; continue }
+            let .Some(cols) = count_of(n) else { return r.at }
+            grids[own].cols = std.num.min(cols, 60)
+            continue
+        }
+        if words[0] == "end" {
+            if open.len() < 2 { return r.at }
+            let _done = open.pop() ?? 0
+            continue
+        }
+        if words[0] == "block" || words[0].starts_with("block:") {
+            if open.len() >= MAX_DEPTH || d.groups.len() >= MAX_NODES { return r.at }
+            let parts = pieces(r.text, ':')
+            let id = if parts.len() > 1 { parts[1].clone() } else { "" }
+            let (name, label) = id_label(id)
+            let span: i64 = 1
+            if parts.len() > 2 {
+                let .Some(n) = count_of(parts[2]) else { return r.at }
+                span = std.num.max(1, std.num.min(n, 60))
+            }
+            let g = d.groups.len()
+            d.groups.push(Group { id: if name.len() > 0 { name.clone() } else { "block $g" }, label: if label == name { "" } else { label }, parent: if own == 0 { NONE } else { own - 1 }, dir: "", inset: 0 })
+            grids[own].cells.push(Cell { item: GROUPS + g, span })
+            grids.push(Grid { cols: 0, cells: [] })
+            open.push(grids.len() - 1)
+            continue
+        }
+        let at: u64 = 0
+        let from: Option<(u64, Link)> = .None
+        loop {
+            skip_blanks(r.text, mut at)
+            if at >= r.text.len() { break }
+            let .Some(item) = read_cell(mut d, r.text, mut at, mut grids, own) else { return r.at }
+            if d.nodes.len() > MAX_NODES || d.edges.len() > MAX_EDGES || grids[own].cells.len() > 1000 { return r.at }
+            if from is .Some((a, link)) {
+                if item == NONE || a == NONE { return r.at }
+                let e = link_of(a, item, link.label)
+                e.line = link.line.clone()
+                e.start = link.start.clone()
+                e.end = link.end.clone()
+                d.edges.push(e)
+            }
+            from = .None
+            skip_blanks(r.text, mut at)
+            let saved = at
+            if at < r.text.len() {
+                if read_link(r.text, mut at) is .Some(link) { from = .Some((item, link)) } else { at = saved }
+            }
+        }
+        if from is .Some(_) { return r.at }
+    }
+    if open.len() > 1 { return if rows.len() > 0 { rows[rows.len() - 1].at } else { 0 } }
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].shape.starts_with("push-") {
+            let (w, h) = text_size(d.nodes[i].label)
+            d.nodes[i].w = std.num.max(w + 50, 64)
+            d.nodes[i].h = std.num.max(h + 30, 52)
+        } else { size_node(mut d.nodes[i]) }
+    }
+    let _ = place_grid(mut d, grids, 0, 0, 0)
+    // Edges that name a group: groups are numbered after the nodes.
+    let n = d.nodes.len()
+    let edges: Vec<Edge> = []
+    for e in d.edges {
+        let next = e.clone()
+        if next.from >= GROUPS { next.from = n + next.from - GROUPS }
+        if next.to >= GROUPS { next.to = n + next.to - GROUPS }
+        if next.from == next.to || (!holds(d, next.from, next.to) && !holds(d, next.to, next.from)) { edges.push(next) }
+    }
+    d.edges = edges
+    0
+}
+
+/// How much an item takes in a grid; a group brings the frame the browser draws around it.
+priv fn cell_size(d: Diagram, grids: Vec<Grid>, item: u64) -> (i64, i64) {
+    if item == NONE { return (20, 20) }
+    if item < GROUPS { return (d.nodes[item].w, d.nodes[item].h) }
+    let g = measure(d, grids, item - GROUPS + 1)
+    (g.wide + 32, g.tall + 58)
+}
+
+priv struct Measured { cell: i64, heights: Vec<i64>, wide: i64, tall: i64, cols: i64 }
+
+priv fn measure(d: Diagram, grids: Vec<Grid>, k: u64) -> Measured {
+    let cols = grids[k].cols
+    if cols == 0 { for c in grids[k].cells { cols += c.span } }
+    let m = Measured { cell: 30, heights: [], wide: 0, tall: 0, cols: std.num.max(cols, 1) }
+    let col = m.cols
+    for c in grids[k].cells {
+        let span = std.num.min(c.span, m.cols)
+        let (w, h) = cell_size(d, grids, c.item)
+        m.cell = std.num.max(m.cell, (w - (span - 1) * GRID_GAP + span - 1) / span)
+        if col + span > m.cols { m.heights.push(0); col = 0 }
+        let row = m.heights.len() - 1
+        m.heights[row] = std.num.max(m.heights[row], h)
+        col += span
+    }
+    m.wide = m.cols * (m.cell + GRID_GAP) - GRID_GAP
+    for h in m.heights { m.tall += h + GRID_GAP }
+    m.tall = std.num.max(m.tall - GRID_GAP, 0)
+    m
+}
+
+/// Places what grid `k` holds with its corner at `x`, `y`.
+priv fn place_grid(mut d: Diagram, grids: Vec<Grid>, k: u64, x: i64, y: i64) -> bool {
+    let m = measure(d, grids, k)
+    let col = m.cols
+    let row: u64 = 0
+    let top = y
+    let first = true
+    for c in grids[k].cells {
+        let span = std.num.min(c.span, m.cols)
+        if col + span > m.cols {
+            if !first { top += m.heights[row] + GRID_GAP; row += 1 }
+            first = false
+            col = 0
+        }
+        let w = span * (m.cell + GRID_GAP) - GRID_GAP
+        let left = x + col * (m.cell + GRID_GAP)
+        col += span
+        if c.item == NONE { continue }
+        if c.item >= GROUPS {
+            let (gw, gh) = cell_size(d, grids, c.item)
+            let _ = place_grid(mut d, grids, c.item - GROUPS + 1, left + (w - gw) / 2 + 16, top + (m.heights[row] - gh) / 2 + 42)
+            continue
+        }
+        d.nodes[c.item].x = left + w / 2
+        d.nodes[c.item].y = top + m.heights[row] / 2
+        let keeps = match d.nodes[c.item].shape { "circle" | "diamond" => true, _ => d.nodes[c.item].shape.starts_with("push-") }
+        if !keeps { d.nodes[c.item].w = w; d.nodes[c.item].h = m.heights[row] }
+    }
+    true
+}
+
+// ── architecture ──
+
+/// One end of a line: the service, whether its group is meant, and the side.
+priv fn side_of(letter: str) -> Option<(i64, i64)> {
+    match letter { "L" => .Some((-1, 0)), "R" => .Some((1, 0)), "T" => .Some((0, -1)), "B" => .Some((0, 1)), _ => .None }
+}
+
+priv fn sign(v: i64) -> i64 { if v > 0 { 1 } else if v < 0 { -1 } else { 0 } }
+
+priv struct Joint { a: u64, b: u64, dx: i64, dy: i64 }
+
+/// `id(icon)[Title] in parent`.
+priv fn read_service(text: str) -> Option<(str, str, str, str)> {
+    let s = text.clone()
+    let parent = ""
+    let cut = s.find(" in ") ?? s.len()
+    if cut < s.len() { parent = s[cut + 4..s.len()].trim().clone(); s = s[0..cut].trim().clone() }
+    let title = ""
+    if s.ends_with("]") {
+        let at = s.find("[") ?? return .None
+        title = s[at + 1..s.len() - 1].clone()
+        s = s[0..at].trim().clone()
+    }
+    let icon = ""
+    if s.ends_with(")") {
+        let at = s.find("(") ?? return .None
+        icon = bare(s[at + 1..s.len() - 1].clone())
+        s = s[0..at].trim().clone()
+    }
+    if s.len() == 0 || words_of(s).len() != 1 { return .None }
+    if title.len() == 0 { title = s.clone() }
+    .Some((s, icon, title, parent))
+}
+
+priv fn icon_sign(icon: str) -> str {
+    match icon { "cloud" => "☁ ", "disk" => "💽 ", "internet" => "🌐 ", "server" => "🖥 ", _ => "" }
+}
+
+fn read_architecture(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let joints: Vec<Joint> = []
+    for r in rows {
+        let words = words_of(r.text)
+        if words[0] == "align" { continue }
+        if words[0] == "group" || words[0] == "service" || words[0] == "junction" {
+            let .Some((id, icon, title, parent)) = read_service(rest_of(r.text, words[0])) else { return r.at }
+            let up = NONE
+            for g in 0..d.groups.len() { if d.groups[g].id == parent { up = g } }
+            if parent.len() > 0 && up == NONE || d.nodes.len() >= MAX_NODES || d.groups.len() >= MAX_NODES { return r.at }
+            let label = "${icon_sign(icon)}${label_of(title, 20)}"
+            if words[0] == "group" { d.groups.push(Group { id, label: label.replace("\n", " "), parent: up, dir: "", inset: 0 }); continue }
+            let n = node_at(mut d, id)
+            d.nodes[n].group = up
+            d.nodes[n].label = if words[0] == "junction" { "" } else { label }
+            d.nodes[n].shape = if words[0] == "junction" { "start" } else if icon == "database" { "cylinder" } else { "rect" }
+            d.nodes[n].tone = if words[0] == "junction" || up == NONE { 0 } else { tone_at(up) }
+            continue
+        }
+        // `a:R --> L:b`, `a{group}:B -[text]- T:b`.
+        let label = ""
+        let cut = r.text.find("--") ?? NONE
+        let after = cut + 2
+        if cut == NONE {
+            cut = r.text.find("-[") ?? return r.at
+            let end = r.text.find_from("]-", cut) ?? return r.at
+            label = label_of(r.text[cut + 2..end].clone(), NODE_COLS)
+            after = end + 2
+        }
+        let left = r.text[0..cut].trim().clone()
+        let right = r.text[after..r.text.len()].trim().clone()
+        let start = left.ends_with("<")
+        let end = right.starts_with(">")
+        if start { left = left[0..left.len() - 1].trim().clone() }
+        if end { right = right[1..right.len()].trim().clone() }
+        let a = pieces(left, ':')
+        let b = pieces(right, ':')
+        if a.len() != 2 || b.len() != 2 { return r.at }
+        let .Some((ax, ay)) = side_of(a[1]) else { return r.at }
+        let .Some((bx, by)) = side_of(b[0]) else { return r.at }
+        let ends: Vec<u64> = []
+        let shown: Vec<u64> = []
+        for name in [a[0].clone(), b[1].clone()] {
+            let whole = name.ends_with("{group}")
+            let id = if whole { name[0..name.len() - 7].clone() } else { name.clone() }
+            let k = NONE
+            for i in 0..d.nodes.len() { if d.nodes[i].id == id { k = i } }
+            if k == NONE { return r.at }
+            ends.push(k)
+            shown.push(if whole && d.nodes[k].group != NONE { GROUPS + d.nodes[k].group } else { k })
+        }
+        if ends[0] == ends[1] { return r.at }
+        let e = link_of(shown[0], shown[1], label)
+        e.start = if start { "arrow" } else { "" }
+        e.end = if end { "arrow" } else { "" }
+        d.edges.push(e)
+        // The other end lies where this side points, and has this one where its own side points.
+        let dx = sign(ax - bx)
+        let dy = sign(ay - by)
+        if dx == 0 && dy == 0 { dx = 1 }
+        joints.push(Joint { a: ends[0], b: ends[1], dx, dy })
+    }
+    let n = d.nodes.len()
+    let edges: Vec<Edge> = []
+    for e in d.edges {
+        let next = e.clone()
+        if next.from >= GROUPS { next.from = n + next.from - GROUPS }
+        if next.to >= GROUPS { next.to = n + next.to - GROUPS }
+        if next.from != next.to && !holds(d, next.from, next.to) && !holds(d, next.to, next.from) { edges.push(next) }
+    }
+    d.edges = edges
+    if !on_sides(mut d, joints) { d.placed = false }
+    0
+}
+
+/// Places services on a grid, each on the side of its neighbour that their line names. False when a group would
+/// then cover something that is not in it.
+priv fn on_sides(mut d: Diagram, joints: Vec<Joint>) -> bool {
+    let n = d.nodes.len()
+    let spots: Vec<(i64, i64)> = []
+    let set: Vec<bool> = []
+    for _ in 0..n { spots.push((0, 0)); set.push(false) }
+    let next_x: i64 = 0
+    for root in 0..n {
+        if set[root] { continue }
+        // Everything joined to this one, around it; then the whole is moved past what is there already.
+        let part: Vec<u64> = [root]
+        spots[root] = (0, 0)
+        set[root] = true
+        let at: u64 = 0
+        while at < part.len() {
+            let v = part[at]
+            at += 1
+            for j in joints {
+                let (to, dx, dy) = if j.a == v { (j.b, j.dx, j.dy) } else if j.b == v { (j.a, -j.dx, -j.dy) } else { continue }
+                if set[to] { continue }
+                let (x, y) = (spots[v].0 + dx, spots[v].1 + dy)
+                loop {
+                    let taken = false
+                    for p in part { if spots[p].0 == x && spots[p].1 == y { taken = true } }
+                    if !taken { break }
+                    // Neighbours on one side stand next to each other across the line.
+                    if dx == 0 { x += 1 } else { y += 1 }
+                }
+                spots[to] = (x, y)
+                set[to] = true
+                part.push(to)
+            }
+        }
+        let low: i64 = 0
+        let high: i64 = 0
+        for p in part { low = std.num.min(low, spots[p].0); high = std.num.max(high, spots[p].0) }
+        for p in part { spots[p] = (spots[p].0 - low + next_x, spots[p].1) }
+        next_x += high - low + 1
+    }
+    let boxes: Vec<(i64, i64, i64, i64)> = []
+    for g in 0..d.groups.len() {
+        let box: (i64, i64, i64, i64) = (1000000, 1000000, -1000000, -1000000)
+        for i in 0..n {
+            if !holds(d, n + g, i) { continue }
+            let (x, y) = spots[i]
+            box = (std.num.min(box.0, x), std.num.min(box.1, y), std.num.max(box.2, x), std.num.max(box.3, y))
+        }
+        boxes.push(box)
+        for i in 0..n {
+            let (x, y) = spots[i]
+            if !holds(d, n + g, i) && x >= box.0 && x <= box.2 && y >= box.1 && y <= box.3 { return false }
+        }
+        for h in 0..g {
+            if holds(d, n + g, n + h) || holds(d, n + h, n + g) { continue }
+            let o = boxes[h]
+            if o.0 <= box.2 && box.0 <= o.2 && o.1 <= box.3 && box.1 <= o.3 { return false }
+        }
+    }
+    let wide: i64 = 0
+    let tall: i64 = 0
+    for i in 0..n {
+        size_node(mut d.nodes[i])
+        wide = std.num.max(wide, d.nodes[i].w)
+        tall = std.num.max(tall, d.nodes[i].h)
+    }
+    let depth: i64 = 0
+    for g in 0..d.groups.len() {
+        let deep: i64 = 1
+        let up = d.groups[g].parent
+        while up != NONE { deep += 1; up = d.groups[up].parent }
+        depth = std.num.max(depth, deep)
+    }
+    // Labels and the frames of groups that meet between two services need their room.
+    let text: i64 = 0
+    for e in d.edges { text = std.num.max(text, text_size(e.label).0) }
+    wide += std.num.max(56, text + 30) + depth * 34
+    tall += 50 + depth * 60
+    for i in 0..n { d.nodes[i].x = spots[i].0 * wide; d.nodes[i].y = spots[i].1 * tall }
+    true
+}

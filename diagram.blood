@@ -1,0 +1,836 @@
+/// Reads the text of a Mermaid block. Flowcharts, state, class, ER and sequence diagrams are read here, the
+/// other kinds by `scene.blood`. All but sequences share one
+/// graph, placed by `layout.blood`; a sequence is laid out by the browser. A line that is not understood fails
+/// the whole diagram, so that a picture never leaves something out unnoticed.
+namespace paper
+
+pub const NONE: u64 = 1_000_000
+const MAX_NODES: u64 = 200
+const MAX_EDGES: u64 = 400
+const MAX_STEPS: u64 = 1000
+const MAX_DEPTH: u64 = 12
+/// Labels are wrapped to this many characters.
+const NODE_COLS: u64 = 28
+const TEXT_COLS: u64 = 40
+/// A longer word is cut; up to here the label grows instead, so that names stay whole.
+const WORD_COLS: u64 = 48
+
+@derive(std.Json, Copy)
+pub struct Point { pub x: i64, pub y: i64 }
+
+/// `x`, `y` is the middle. `rows` are the attributes of an ER entity.
+@derive(std.Json)
+pub struct Node { pub id: str, pub label: str, pub shape: str, pub rows: Vec<str>, pub group: u64, pub x: i64, pub y: i64, pub w: i64, pub h: i64, pub tone: u64 }
+
+/// `from` and `to` are nodes, or groups when past the last node. `near` and `far` are texts at the two ends. `via[mid]` is where the label goes.
+@derive(std.Json)
+pub struct Edge { pub from: u64, pub to: u64, pub label: str, pub line: str, pub start: str, pub end: str, pub near: str, pub far: str, pub via: Vec<Point>, pub mid: u64, pub tone: u64 }
+
+/// `dir` is `stack` for a column of blocks that all hang on one other; `inset` is its room for lines and labels.
+@derive(std.Json)
+pub struct Group { pub id: str, pub label: str, pub parent: u64, pub dir: str, pub inset: i64 }
+
+@derive(std.Json)
+pub struct Person { pub id: str, pub label: str, pub actor: bool }
+
+/// One step of a sequence: a message, a note, or the start, middle or end of a box such as `loop`.
+@derive(std.Json)
+pub struct Step { pub kind: str, pub from: u64, pub to: u64, pub text: str, pub line: str, pub head: str }
+
+@derive(std.Json)
+pub struct Diagram {
+    pub kind: str, pub dir: str, pub nodes: Vec<Node>, pub edges: Vec<Edge>, pub groups: Vec<Group>,
+    pub people: Vec<Person>, pub steps: Vec<Step>, pub numbered: bool,
+    /// Set when the reader has placed everything itself. Marks reach from `left`, `top` to `wide`, `tall`.
+    pub placed: bool, pub title: str, pub marks: Vec<Mark>, pub left: i64, pub top: i64, pub wide: i64, pub tall: i64,
+}
+
+/// `line` is the first line that was not understood, from 1; 0 when it is the kind, given in `word`.
+pub struct Unread { pub line: u64, pub word: str }
+
+pub fn read_diagram(text: str) -> Diagram fails { Unread } {
+    let d = Diagram { kind: "", dir: "TB", nodes: [], edges: [], groups: [], people: [], steps: [], numbered: false,
+        placed: false, title: "", marks: [], left: 0, top: 0, wide: 0, tall: 0 }
+    let rows: Vec<Row> = []
+    let head = ""
+    let scene = false
+    let at: u64 = 0
+    let open: Vec<u64> = []
+    let boxes: Vec<str> = []
+    let entity = NONE
+    let note = NONE
+    let front = false
+    let setup = false
+    for raw in text.lines() {
+        at += 1
+        let line = raw.trim().clone()
+        // Settings such as `%%{init: …}%%` may take several lines.
+        if line.starts_with("%%{") || setup { setup = !line.contains("}%%"); continue }
+        if line == "---" && d.kind.len() == 0 { front = !front; continue }
+        if front && line.starts_with("title:") { d.title = label_of(line[6..line.len()].clone(), 80) }
+        if front || line.len() == 0 || line.starts_with("%%") { continue }
+        if scene {
+            line = line[0..line.find(" %%") ?? line.len()].trim().clone()
+            if rows.len() >= 2000 { fail Unread { line: at, word: "" } }
+            if !scene_aside(mut d, line) { rows.push(Row { at, indent: indent_of(raw), text: line }) }
+            continue
+        }
+        if d.kind.len() == 0 {
+            let first = words_of(line)[0].replace(":", "")
+            d.kind = scene_kind(first)
+            if d.kind.len() > 0 {
+                scene = true
+                head = line[words_of(line)[0].len()..line.len()].trim().clone()
+                continue
+            }
+            if !header(mut d, line) { fail Unread { line: 0, word: words_of(line)[0].clone() } }
+            continue
+        }
+        let ok = match d.kind {
+            "sequence" => sequence_line(mut d, line, mut boxes),
+            "er" => er_line(mut d, line, mut entity),
+            "state" => state_line(mut d, line, mut open, mut note),
+            "class" => class_line(mut d, line, mut open, mut entity),
+            _ => {
+                let all = true
+                for s in statements(line) { if all { all = flow_line(mut d, s, mut open) } }
+                all
+            },
+        }
+        if !ok || d.nodes.len() > MAX_NODES || d.edges.len() > MAX_EDGES || d.steps.len() > MAX_STEPS { fail Unread { line: at, word: "" } }
+    }
+    if d.kind.len() == 0 { fail Unread { line: 0, word: "" } }
+    if scene {
+        let bad = read_scene(mut d, rows, head)
+        if bad > 0 || d.nodes.len() > MAX_NODES || d.marks.len() > 20000 { fail Unread { line: bad, word: d.kind.clone() } }
+    } else if d.kind == "sequence" {
+        for _ in boxes { d.steps.push(step("close", 0, 0, "")) }
+    } else {
+        if d.kind == "class" { for i in 0..d.nodes.len() { split_members(mut d.nodes[i]) } }
+        join_groups(mut d)
+    }
+    d
+}
+
+priv fn header(mut d: Diagram, line: str) -> bool {
+    let words = words_of(line.replace(";", " "))
+    if words.len() == 0 { return false }
+    match words[0] {
+        "graph" | "flowchart" | "flowchart-elk" => {
+            d.kind = "flow"
+            if words.len() > 1 { d.dir = direction(words[1]) }
+            true
+        },
+        "stateDiagram" | "stateDiagram-v2" => { d.kind = "state"; true },
+        "classDiagram" | "classDiagram-v2" => { d.kind = "class"; true },
+        "erDiagram" => { d.kind = "er"; true },
+        "sequenceDiagram" => { d.kind = "sequence"; true },
+        _ => false,
+    }
+}
+
+fn direction(word: str) -> str {
+    match word { "LR" => "LR", "RL" => "RL", "BT" => "BT", _ => "TB" }
+}
+
+/// Blanks at the start of a line; a tab counts as four.
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == ' ' { n += 1 } else if line.byte(i) == '\t' { n += 4 } else { break }
+    }
+    n
+}
+
+fn words_of(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in line.replace("\t", " ").split(" ") { if w.len() > 0 { out.push(w.clone()) } }
+    out
+}
+
+/// What follows the first word.
+fn rest_of(line: str, word: str) -> str { line[word.len()..line.len()].trim().clone() }
+
+/// Text as it is shown: without quotes and markup, wrapped to `cols`.
+fn label_of(raw: str, cols: u64) -> str {
+    let s = raw.trim().clone()
+    if s.len() >= 2 && s.starts_with("\"") && s.ends_with("\"") { s = s[1..s.len() - 1].clone() }
+    if s.len() >= 2 && s.starts_with("`") && s.ends_with("`") { s = s[1..s.len() - 1].clone() }
+    for tag in ["<br/>", "<br />", "<br>", "\\n"] { s = s.replace(tag, "\n") }
+    for tag in ["<b>", "</b>", "<i>", "</i>", "<strong>", "</strong>", "<em>", "</em>", "<small>", "</small>", "<u>", "</u>", "<code>", "</code>", "**"] { s = s.replace(tag, "") }
+    s = s.replace("#quot;", "\"").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">").replace("#35;", "#").replace("&amp;", "&")
+    let out = ""
+    let cuts: Vec<u64> = []
+    let wide = cols
+    for w in words_of(s.replace("\n", " ")) { wide = std.num.max(wide, std.num.min(std.text.str_width(w), WORD_COLS)) }
+    for line in s.lines() {
+        let text = line.trim().clone()
+        let _ = breaks(text, wide, mut cuts)
+        let from: u64 = 0
+        for c in cuts { push_text(mut out, text[from..c].clone()); from = c }
+        push_text(mut out, text[from..text.len()].clone())
+    }
+    out
+}
+
+priv fn push_text(mut out: str, line: str) {
+    if out.len() > 0 { out.push("\n") }
+    out.push(line.trim())
+}
+
+// ── flowcharts ──
+
+/// Splits at `;` outside quotes and brackets.
+priv fn statements(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let depth: i64 = 0
+    let quoted = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == '"' { quoted = !quoted }
+        if quoted { continue }
+        if b == '[' || b == '(' || b == '{' { depth += 1 }
+        if b == ']' || b == ')' || b == '}' { depth -= 1 }
+        if b == ';' && depth <= 0 {
+            out.push(line[from..i].trim().clone())
+            from = i + 1
+        }
+    }
+    out.push(line[from..line.len()].trim().clone())
+    out
+}
+
+priv fn flow_line(mut d: Diagram, line: str, mut open: Vec<u64>) -> bool {
+    let words = words_of(line)
+    if words.len() == 0 { return true }
+    match words[0] {
+        "classDef" | "class" | "style" | "linkStyle" | "click" | "accTitle:" | "accDescr:" | "title" => return true,
+        "end" => {
+            if open.len() == 0 { return false }
+            let _closed = open.pop() ?? NONE
+            return true
+        },
+        "direction" => {
+            if words.len() > 1 && open.len() > 0 { d.groups[open[open.len() - 1]].dir = direction(words[1]) }
+            return true
+        },
+        "subgraph" => {
+            if open.len() >= MAX_DEPTH || d.groups.len() >= MAX_NODES { return false }
+            let name = rest_of(line, "subgraph")
+            let id = name.clone()
+            let label = name.clone()
+            let at = name.find("[") ?? name.len()
+            if !name.starts_with("\"") && at < name.len() && name.ends_with("]") {
+                id = name[0..at].trim().clone()
+                label = name[at + 1..name.len() - 1].clone()
+            }
+            if id.len() == 0 { id = "subgraph ${d.groups.len()}" }
+            d.groups.push(Group { id, label: label_of(label, TEXT_COLS), parent: if open.len() > 0 { open[open.len() - 1] } else { NONE }, dir: "", inset: 0 })
+            open.push(d.groups.len() - 1)
+            return true
+        },
+        _ => (),
+    }
+    let group = if open.len() > 0 { open[open.len() - 1] } else { NONE }
+    let at: u64 = 0
+    let .Some(left) = node_list(mut d, line, mut at, group) else { return false }
+    loop {
+        skip_blanks(line, mut at)
+        if at >= line.len() { return true }
+        let .Some(link) = read_link(line, mut at) else { return false }
+        let .Some(right) = node_list(mut d, line, mut at, group) else { return false }
+        for a in left { for b in right {
+            if d.edges.len() > MAX_EDGES { return false }
+            d.edges.push(Edge { from: a, to: b, label: link.label.clone(), line: link.line.clone(), start: link.start.clone(), end: link.end.clone(), near: "", far: "", via: [], mid: 0, tone: 0 })
+        } }
+        left = right
+    }
+}
+
+fn skip_blanks(s: str, mut at: u64) { while at < s.len() && (s.byte(at) == ' ' || s.byte(at) == '\t') { at += 1 } }
+
+fn found(s: str, at: u64, what: str) -> bool {
+    if at + what.len() > s.len() { return false }
+    for i in 0..what.len() { if s.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+
+/// One node or several joined by `&`.
+priv fn node_list(mut d: Diagram, s: str, mut at: u64, group: u64) -> Option<Vec<u64>> {
+    let out: Vec<u64> = []
+    loop {
+        out.push(read_node(mut d, s, mut at, group) ?? return .None)
+        skip_blanks(s, mut at)
+        if !found(s, at, "&") { return .Some(out) }
+        at += 1
+    }
+}
+
+priv fn read_node(mut d: Diagram, s: str, mut at: u64, group: u64) -> Option<u64> {
+    skip_blanks(s, mut at)
+    let from = at
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == ' ' || b == '\t' || b == '[' || b == '(' || b == '{' || b == '>' || b == '&' || b == '|' || b == '<' || b == '"' || b == '@' { break }
+        if found(s, at, "--") || found(s, at, "-.") || found(s, at, "==") || found(s, at, "~~~") || found(s, at, ":::") { break }
+        at += 1
+    }
+    if at == from { return .None }
+    let node = node_at(mut d, s[from..at].clone())
+    if d.nodes[node].group == NONE { d.nodes[node].group = group }
+    if !read_shape(mut d, s, mut at, node) { return .None }
+    if found(s, at, ":::") {
+        while at < s.len() && s.byte(at) != ' ' && s.byte(at) != '&' && !found(s, at, "--") { at += 1 }
+    }
+    .Some(node)
+}
+
+/// Brackets after a name give the node its shape and text. False when they are not closed.
+fn read_shape(mut d: Diagram, s: str, mut at: u64, node: u64) -> bool {
+    // Longer openings first: `((` is not `(`.
+    let shapes = [("(((", ")))", "circle"), ("([", "])", "stadium"), ("((", "))", "circle"), ("(", ")", "round"), ("[[", "]]", "sub"), ("[(", ")]", "cylinder"),
+        ("[/", "/]", "rect"), ("[/", "\\]", "rect"), ("[\\", "\\]", "rect"), ("[\\", "/]", "rect"), ("[", "]", "rect"), ("{{", "}}", "hexagon"), ("{", "}", "diamond"), (">", "]", "rect")]
+    for (first, last, shape) in shapes {
+        if !found(s, at, first) { continue }
+        let start = at + first.len()
+        let end = start
+        if found(s, start, "\"") { end = (s.find_from("\"", start + 1) ?? return false) + 1 }
+        let close = s.find_from(last, end) ?? continue
+        d.nodes[node].label = label_of(s[start..close].clone(), NODE_COLS)
+        d.nodes[node].shape = shape.clone()
+        at = close + last.len()
+        break
+    }
+    true
+}
+
+fn node_at(mut d: Diagram, id: str) -> u64 {
+    for i in 0..d.nodes.len() { if d.nodes[i].id == id { return i } }
+    d.nodes.push(Node { id: id.clone(), label: label_of(id, NODE_COLS), shape: "rect", rows: [], group: NONE, x: 0, y: 0, w: 0, h: 0, tone: 0 })
+    d.nodes.len() - 1
+}
+
+struct Link { label: str, line: str, start: str, end: str }
+
+/// An arrow with its label, written inside it (`-- text -->`) or after it (`-->|text|`).
+fn read_link(s: str, mut at: u64) -> Option<Link> {
+    let link = Link { label: "", line: "solid", start: "", end: "" }
+    if found(s, at, "<") { link.start = "arrow"; at += 1 }
+    if found(s, at, "o--") || found(s, at, "o==") || found(s, at, "o-.") { link.start = "circle"; at += 1 }
+    if found(s, at, "x--") || found(s, at, "x==") || found(s, at, "x-.") { link.start = "cross"; at += 1 }
+    if found(s, at, "~~~") {
+        while found(s, at, "~") { at += 1 }
+        link.line = "none"
+        return .Some(link)
+    }
+    let dotted = found(s, at, "-.")
+    let mark = if dotted { "." } else if found(s, at, "--") { "-" } else if found(s, at, "==") { "=" } else { return .None }
+    if dotted { at += 1; link.line = "dotted" }
+    if mark == "=" { link.line = "thick" }
+    let run = at
+    while found(s, at, mark) { at += 1 }
+    let closed = if dotted { found(s, at, "-") } else { at - run > 2 || found(s, at, ">") || (head_end(s, at)) }
+    if !closed {
+        let tail = if dotted { ".-" } else if mark == "=" { "==" } else { "--" }
+        let end = s.find_from(tail, at) ?? return .None
+        link.label = label_of(s[at..end].clone(), NODE_COLS)
+        at = end
+        while found(s, at, mark) { at += 1 }
+    }
+    if dotted { while found(s, at, "-") { at += 1 } }
+    if found(s, at, ">") { link.end = "arrow"; at += 1 } else if head_end(s, at) { link.end = if found(s, at, "o") { "circle" } else { "cross" }; at += 1 }
+    skip_blanks(s, mut at)
+    if found(s, at, "|") {
+        let end = s.find_from("|", at + 1) ?? return .None
+        link.label = label_of(s[at + 1..end].clone(), NODE_COLS)
+        at = end + 1
+    }
+    .Some(link)
+}
+
+/// `o` or `x` as an arrow head: a blank must follow, or it is the start of a name.
+priv fn head_end(s: str, at: u64) -> bool { found(s, at, "o ") || found(s, at, "x ") || found(s, at, "o|") || found(s, at, "x|") }
+
+/// Edges may name a subgraph: such names become the group itself, numbered after the nodes.
+fn join_groups(mut d: Diagram) {
+    let to: Vec<u64> = []
+    let kept: Vec<Node> = []
+    let group_of: Vec<u64> = []
+    for n in d.nodes {
+        let g = NONE
+        for i in 0..d.groups.len() { if d.groups[i].id == n.id { g = i } }
+        group_of.push(g)
+        to.push(kept.len())
+        if g == NONE { kept.push(n.clone()) }
+    }
+    let edges: Vec<Edge> = []
+    for e in d.edges {
+        let next = e.clone()
+        next.from = if group_of[e.from] == NONE { to[e.from] } else { kept.len() + group_of[e.from] }
+        next.to = if group_of[e.to] == NONE { to[e.to] } else { kept.len() + group_of[e.to] }
+        edges.push(next)
+    }
+    d.nodes = kept
+    // An edge between a group and something inside it has no way to run.
+    let own: Vec<Edge> = []
+    for e in edges { if e.from == e.to || (!holds(d, e.from, e.to) && !holds(d, e.to, e.from)) { own.push(e.clone()) } }
+    d.edges = own
+}
+
+/// Whether item `a` is a group with item `b` inside.
+fn holds(d: Diagram, a: u64, b: u64) -> bool {
+    if a < d.nodes.len() { return false }
+    let at = parent_of(d, b)
+    while at != NONE {
+        if at == a - d.nodes.len() { return true }
+        at = d.groups[at].parent
+    }
+    false
+}
+
+/// The group an item lies in.
+pub fn parent_of(d: Diagram, item: u64) -> u64 {
+    if item < d.nodes.len() { d.nodes[item].group } else { d.groups[item - d.nodes.len()].parent }
+}
+
+// ── ER diagrams ──
+
+priv fn er_line(mut d: Diagram, line: str, mut entity: u64) -> bool {
+    if entity != NONE {
+        if line == "}" { entity = NONE; return true }
+        if d.nodes[entity].rows.len() >= 60 { return false }
+        let row = ""
+        for w in words_of(line.replace("\"", "")) { if row.len() > 0 { row.push(" ") }; row.push(w) }
+        d.nodes[entity].rows.push(row)
+        return true
+    }
+    if line.starts_with("direction ") { d.dir = direction(rest_of(line, "direction")); return true }
+    if line.starts_with("title ") || line.starts_with("accTitle") || line.starts_with("accDescr") || line.starts_with("classDef ") || line.starts_with("style ") { return true }
+    let colon = line.find(" : ") ?? line.len()
+    let words = words_of(line[0..colon].clone())
+    if words.len() == 3 && ends_of(words[1]) is .Some(ends) {
+        let (start, end, kind) = ends
+        let from = er_node(mut d, words[0])
+        let to = er_node(mut d, words[2])
+        let label = if colon < line.len() { label_of(line[colon + 3..line.len()].clone(), NODE_COLS) } else { "" }
+        d.edges.push(Edge { from, to, label, line: kind, start, end, near: "", far: "", via: [], mid: 0, tone: 0 })
+        return true
+    }
+    let opens = line.ends_with("{")
+    let name = if opens { line[0..line.len() - 1].trim().clone() } else { line.clone() }
+    if name.ends_with("{}") { name = name[0..name.len() - 2].trim().clone(); opens = false }
+    if name.len() == 0 || (words_of(name).len() != 1 && !name.contains("[") && !name.starts_with("\"")) { return false }
+    let n = er_node(mut d, name)
+    if opens { entity = n }
+    true
+}
+
+priv fn er_node(mut d: Diagram, name: str) -> u64 {
+    let id = name.clone()
+    let label = name.clone()
+    let at = name.find("[") ?? name.len()
+    if name.ends_with("]") && at < name.len() {
+        id = name[0..at].trim().clone()
+        label = name[at + 1..name.len() - 1].clone()
+    }
+    let n = node_at(mut d, id)
+    if label != id { d.nodes[n].label = label_of(label, NODE_COLS) }
+    d.nodes[n].shape = "entity"
+    n
+}
+
+/// `||--o{` as the marks at both ends and the kind of line.
+priv fn ends_of(word: str) -> Option<(str, str, str)> {
+    if word.len() != 6 { return .None }
+    let line = if found(word, 2, "--") { "solid" } else if found(word, 2, "..") { "dotted" } else { return .None }
+    let start = if found(word, 0, "||") { "one" } else if found(word, 0, "|o") { "zero-one" } else if found(word, 0, "}o") { "zero-many" } else if found(word, 0, "}|") { "many" } else { return .None }
+    let end = if found(word, 4, "||") { "one" } else if found(word, 4, "o|") { "zero-one" } else if found(word, 4, "o{") { "zero-many" } else if found(word, 4, "|{") { "many" } else { return .None }
+    .Some((start, end, line))
+}
+
+// ── states ──
+
+/// Without a `:::style` after a name.
+fn plain(s: str) -> str {
+    let at = s.find(":::") ?? return s.clone()
+    let end = at
+    while end < s.len() && s.byte(end) != ' ' { end += 1 }
+    plain("${s[0..at]}${s[end..s.len()]}")
+}
+
+priv fn inside_of(open: Vec<u64>) -> u64 { if open.len() > 0 { open[open.len() - 1] } else { NONE } }
+
+/// A state by name. `[*]` is the start of its group before an arrow and the end of it after one.
+priv fn state_node(mut d: Diagram, name: str, open: Vec<u64>, first: bool) -> u64 {
+    let group = inside_of(open)
+    let edge = name == "[*]"
+    let n = node_at(mut d, if edge { "[*] $first $group" } else { name.clone() })
+    if edge {
+        d.nodes[n].label = ""
+        d.nodes[n].shape = if first { "start" } else { "stop" }
+    } else if d.nodes[n].shape == "rect" {
+        d.nodes[n].shape = "round"
+    }
+    if d.nodes[n].group == NONE { d.nodes[n].group = group }
+    n
+}
+
+fn link_of(from: u64, to: u64, label: str) -> Edge {
+    Edge { from, to, label: label.clone(), line: "solid", start: "", end: "arrow", near: "", far: "", via: [], mid: 0, tone: 0 }
+}
+
+priv fn state_line(mut d: Diagram, raw: str, mut open: Vec<u64>, mut note: u64) -> bool {
+    if note != NONE {
+        if raw == "end note" { note = NONE; return true }
+        let text = d.nodes[note].label.clone()
+        d.nodes[note].label = label_of("$text\n$raw", NODE_COLS)
+        return true
+    }
+    let line = plain(raw).trim().clone()
+    let words = words_of(line)
+    if words.len() == 0 { return true }
+    match words[0] {
+        "classDef" | "class" | "style" | "hide" | "scale" | "accTitle:" | "accDescr:" | "title" => return true,
+        "}" => {
+            if open.len() == 0 { return false }
+            let _closed = open.pop() ?? NONE
+            return true
+        },
+        "direction" => {
+            if words.len() < 2 { return false }
+            if open.len() > 0 { d.groups[inside_of(open)].dir = direction(words[1]) } else { d.dir = direction(words[1]) }
+            return true
+        },
+        "state" => return state_named(mut d, rest_of(line, "state"), mut open),
+        "note" => {
+            if words.len() < 4 || words[2] != "of" { return false }
+            let name = words[3].replace(":", "")
+            let colon = line.find(":") ?? line.len()
+            let about = state_node(mut d, name, open, true)
+            let n = add_note(mut d, if colon < line.len() { line[colon + 1..line.len()].clone() } else { "" }, d.nodes[about].group)
+            let e = link_of(about, n, "")
+            e.line = "dotted"
+            e.end = ""
+            d.edges.push(e)
+            if colon == line.len() { note = n }
+            return true
+        },
+        _ => (),
+    }
+    let arrow = line.find("-->") ?? line.len()
+    if arrow < line.len() {
+        let a = line[0..arrow].trim().clone()
+        let rest = line[arrow + 3..line.len()].clone()
+        let colon = rest.find(":") ?? rest.len()
+        let b = rest[0..colon].trim().clone()
+        if a.len() == 0 || b.len() == 0 || words_of(a).len() > 1 || words_of(b).len() > 1 { return false }
+        let from = state_node(mut d, a, open, true)
+        let to = state_node(mut d, b, open, false)
+        d.edges.push(link_of(from, to, if colon < rest.len() { label_of(rest[colon + 1..rest.len()].clone(), NODE_COLS) } else { "" }))
+        return true
+    }
+    let colon = line.find(":") ?? line.len()
+    let name = line[0..colon].trim().clone()
+    if words_of(name).len() != 1 || name.starts_with("-") { return false }
+    let n = state_node(mut d, name, open, true)
+    if colon < line.len() { d.nodes[n].label = label_of(line[colon + 1..line.len()].clone(), NODE_COLS) }
+    true
+}
+
+priv fn add_note(mut d: Diagram, text: str, group: u64) -> u64 {
+    let n = node_at(mut d, "note ${d.nodes.len()}")
+    d.nodes[n].label = label_of(text, NODE_COLS)
+    d.nodes[n].shape = "note"
+    d.nodes[n].group = group
+    n
+}
+
+/// What follows `state`: a name, `"text" as name`, a kind such as `<<fork>>`, or a state with others inside.
+priv fn state_named(mut d: Diagram, rest: str, mut open: Vec<u64>) -> bool {
+    let opens = rest.ends_with("{")
+    let text = if opens { rest[0..rest.len() - 1].trim().clone() } else { rest.clone() }
+    let label = ""
+    if text.starts_with("\"") {
+        let end = text.find_from("\"", 1) ?? return false
+        label = text[1..end].clone()
+        text = text[end + 1..text.len()].trim().clone()
+        if text.starts_with("as ") { text = rest_of(text, "as") } else if text.len() == 0 { text = label.clone() } else { return false }
+    }
+    if opens {
+        if text.len() == 0 || open.len() >= MAX_DEPTH || d.groups.len() >= MAX_NODES { return false }
+        d.groups.push(Group { id: text.clone(), label: label_of(if label.len() > 0 { label } else { text }, TEXT_COLS), parent: inside_of(open), dir: "", inset: 0 })
+        open.push(d.groups.len() - 1)
+        return true
+    }
+    let words = words_of(text)
+    if words.len() == 0 { return false }
+    let n = state_node(mut d, words[0], open, true)
+    if label.len() > 0 { d.nodes[n].label = label_of(label, NODE_COLS) }
+    if words.len() > 1 {
+        let shape = match words[1] { "<<fork>>" | "<<join>>" | "[[fork]]" | "[[join]]" => "bar", "<<choice>>" | "[[choice]]" => "diamond", _ => return false }
+        d.nodes[n].shape = shape
+        d.nodes[n].label = ""
+    }
+    true
+}
+
+// ── classes ──
+
+/// `List~int~` as `List<int>`.
+priv fn generic(s: str) -> str {
+    let out = ""
+    let inner = false
+    let from: u64 = 0
+    for i in 0..s.len() {
+        if s.byte(i) != '~' { continue }
+        out.push(s[from..i])
+        out.push(if inner { ">" } else { "<" })
+        inner = !inner
+        from = i + 1
+    }
+    out.push(s[from..s.len()])
+    out
+}
+
+priv fn class_node(mut d: Diagram, raw: str, open: Vec<u64>) -> Option<u64> {
+    let name = plain(raw).replace("`", "").trim().clone()
+    let label = ""
+    let at = name.find("[") ?? name.len()
+    if at < name.len() && name.ends_with("]") { label = name[at + 1..name.len() - 1].clone(); name = name[0..at].trim().clone() }
+    if name.len() == 0 || words_of(name).len() != 1 { return .None }
+    let n = node_at(mut d, name[0..name.find("~") ?? name.len()].clone())
+    if label.len() > 0 { d.nodes[n].label = label_of(label, NODE_COLS) } else if name.contains("~") { d.nodes[n].label = label_of(generic(name), NODE_COLS) }
+    d.nodes[n].shape = "entity"
+    if d.nodes[n].group == NONE { d.nodes[n].group = inside_of(open) }
+    .Some(n)
+}
+
+priv fn add_member(mut n: Node, text: str) -> bool {
+    let row = text.trim().clone()
+    if row.len() == 0 { return true }
+    if row.starts_with("<<") { return add_kind(mut n, row) }
+    if n.rows.len() >= 60 { return false }
+    let words = ""
+    for w in words_of(generic(row)) { if words.len() > 0 { words.push(" ") }; words.push(w) }
+    n.rows.push(words)
+    true
+}
+
+/// `<<interface>>` goes above the name.
+priv fn add_kind(mut n: Node, text: str) -> bool {
+    let end = text.find(">>") ?? return false
+    n.label = "«${text[2..end].trim()}»\n${n.label}"
+    true
+}
+
+/// Fields first, then an empty row for the line between, then methods.
+priv fn split_members(mut n: Node) {
+    let fields: Vec<str> = []
+    let methods: Vec<str> = []
+    for r in n.rows { if r.contains("(") { methods.push(r.clone()) } else { fields.push(r.clone()) } }
+    if fields.len() > 0 && methods.len() > 0 { fields.push("") }
+    for m in methods { fields.push(m.clone()) }
+    n.rows = fields
+}
+
+priv fn class_line(mut d: Diagram, line: str, mut open: Vec<u64>, mut entity: u64) -> bool {
+    if entity != NONE {
+        if line == "}" { entity = NONE; return true }
+        return add_member(mut d.nodes[entity], line)
+    }
+    if line == "}" {
+        if open.len() == 0 { return false }
+        let _closed = open.pop() ?? NONE
+        return true
+    }
+    let words = words_of(line)
+    match words[0] {
+        "classDef" | "style" | "cssClass" | "click" | "callback" | "link" | "accTitle:" | "accDescr:" | "title" => return true,
+        "direction" => { if words.len() > 1 { d.dir = direction(words[1]) }; return true },
+        "namespace" => {
+            if words.len() < 2 || open.len() >= MAX_DEPTH || d.groups.len() >= MAX_NODES { return false }
+            d.groups.push(Group { id: "namespace ${words[1]}", label: label_of(words[1].replace("{", ""), TEXT_COLS), parent: inside_of(open), dir: "", inset: 0 })
+            open.push(d.groups.len() - 1)
+            return line.ends_with("{")
+        },
+        "note" => {
+            let about = NONE
+            let text = rest_of(line, "note")
+            if words.len() > 3 && words[1] == "for" {
+                about = class_node(mut d, words[2], open) ?? return false
+                let quote = text.find("\"") ?? return false
+                text = text[quote..text.len()].clone()
+            }
+            let n = add_note(mut d, text, inside_of(open))
+            if about != NONE {
+                let e = link_of(about, n, "")
+                e.line = "dotted"
+                e.end = ""
+                d.edges.push(e)
+            }
+            return true
+        },
+        "class" => {
+            let rest = rest_of(line, "class")
+            if rest.ends_with("}") { rest = rest[0..rest.find("{") ?? return false].trim().clone() }
+            let opens = rest.ends_with("{")
+            if opens { rest = rest[0..rest.len() - 1].trim().clone() }
+            let n = class_node(mut d, rest, open) ?? return false
+            if opens { entity = n }
+            return true
+        },
+        _ => (),
+    }
+    if line.starts_with("<<") {
+        let end = line.find(">>") ?? return false
+        let n = class_node(mut d, line[end + 2..line.len()].clone(), open) ?? return false
+        return add_kind(mut d.nodes[n], line)
+    }
+    if relation(mut d, line, open) is .Some(ok) { return ok }
+    let colon = line.find(":") ?? return false
+    let n = class_node(mut d, line[0..colon].clone(), open) ?? return false
+    add_member(mut d.nodes[n], line[colon + 1..line.len()].clone())
+}
+
+/// `A "1" *-- "many" B : label`. None when the line has no such link.
+priv fn relation(mut d: Diagram, line: str, open: Vec<u64>) -> Option<bool> {
+    let at: u64 = 0
+    let quoted = false
+    loop {
+        if at + 2 > line.len() { return .None }
+        if line.byte(at) == '"' { quoted = !quoted }
+        if !quoted {
+            if line.byte(at) == ':' && !found(line, at, ":::") && (at == 0 || line.byte(at - 1) != ':') && (at < 2 || line.byte(at - 2) != ':') { return .None }
+            if found(line, at, "--") || found(line, at, "..") { break }
+        }
+        at += 1
+    }
+    let e = link_of(0, 0, "")
+    if found(line, at, "..") { e.line = "dotted" }
+    e.end = ""
+    let left = at
+    for (text, kind) in [("<|", "triangle"), ("<", "arrow"), ("*", "diamond-full"), (" o", "diamond"), ("()", "circle")] {
+        if left >= text.len() && found(line, left - text.len(), text) { e.start = kind.clone(); left -= text.len(); break }
+    }
+    let right = at + 2
+    for (text, kind) in [("|>", "triangle"), (">", "arrow"), ("*", "diamond-full"), ("o ", "diamond"), ("()", "circle")] {
+        if found(line, right, text) { e.end = kind.clone(); right += text.len(); break }
+    }
+    let first = line[0..left].trim().clone()
+    let rest = line[right..line.len()].trim().clone()
+    if first.ends_with("\"") {
+        let from = first.find("\"") ?? return .Some(false)
+        if from + 1 < first.len() { e.near = first[from + 1..first.len() - 1].clone() }
+        first = first[0..from].trim().clone()
+    }
+    if rest.starts_with("\"") {
+        let end = rest.find_from("\"", 1) ?? return .Some(false)
+        e.far = rest[1..end].clone()
+        rest = rest[end + 1..rest.len()].trim().clone()
+    }
+    rest = plain(rest)
+    let colon = rest.find(":") ?? rest.len()
+    if colon < rest.len() { e.label = label_of(rest[colon + 1..rest.len()].clone(), NODE_COLS) }
+    e.from = class_node(mut d, first, open) ?? return .Some(false)
+    e.to = class_node(mut d, rest[0..colon].clone(), open) ?? return .Some(false)
+    d.edges.push(e)
+    .Some(true)
+}
+
+// ── sequences ──
+
+priv fn step(kind: str, from: u64, to: u64, text: str) -> Step { Step { kind: kind.clone(), from, to, text: text.clone(), line: "", head: "" } }
+
+priv fn person(mut d: Diagram, id: str) -> u64 {
+    for i in 0..d.people.len() { if d.people[i].id == id { return i } }
+    d.people.push(Person { id: id.clone(), label: label_of(id, NODE_COLS), actor: false })
+    d.people.len() - 1
+}
+
+priv fn sequence_line(mut d: Diagram, line: str, mut boxes: Vec<str>) -> bool {
+    if d.people.len() > MAX_NODES { return false }
+    let words = words_of(line)
+    let word = words[0].clone()
+    let rest = rest_of(line, word)
+    match word {
+        "autonumber" => { d.numbered = true; return true },
+        "create" => return sequence_line(mut d, rest, mut boxes),
+        "destroy" | "title" | "title:" | "accTitle:" | "accDescr:" | "link" | "links" => return true,
+        "participant" | "actor" => {
+            if rest.len() == 0 { return false }
+            let at = rest.find(" as ") ?? rest.len()
+            let p = person(mut d, rest[0..at].trim().clone())
+            if at < rest.len() { d.people[p].label = label_of(rest[at + 4..rest.len()].clone(), NODE_COLS) }
+            d.people[p].actor = word == "actor"
+            return true
+        },
+        "activate" | "deactivate" => {
+            if rest.len() == 0 { return false }
+            let p = person(mut d, rest)
+            d.steps.push(step(if word == "activate" { "on" } else { "off" }, p, p, ""))
+            return true
+        },
+        "loop" | "alt" | "opt" | "par" | "critical" | "break" | "rect" | "box" => {
+            boxes.push(word.clone())
+            // `box` only groups people and `rect` only colors: both keep their messages.
+            if word != "box" { d.steps.push(step("open", 0, 0, if word == "rect" { "" } else { label_of("$word $rest", TEXT_COLS) })) }
+            return true
+        },
+        "else" | "and" | "option" => {
+            if boxes.len() == 0 { return false }
+            d.steps.push(step("else", 0, 0, label_of(if rest.len() > 0 { rest } else { word }, TEXT_COLS)))
+            return true
+        },
+        "end" => {
+            let kind = boxes.pop() ?? return false
+            if kind != "box" { d.steps.push(step("close", 0, 0, "")) }
+            return true
+        },
+        "Note" | "note" => return note_line(mut d, rest),
+        _ => (),
+    }
+    message(mut d, line)
+}
+
+priv fn note_line(mut d: Diagram, rest: str) -> bool {
+    let colon = rest.find(":") ?? return false
+    let text = label_of(rest[colon + 1..rest.len()].clone(), NODE_COLS)
+    let who = rest[0..colon].trim().clone()
+    for (start, kind) in [("left of ", "left"), ("right of ", "right"), ("over ", "over")] {
+        if !who.starts_with(start) { continue }
+        let names = who[start.len()..who.len()].clone()
+        let comma = names.find(",") ?? names.len()
+        let from = person(mut d, names[0..comma].trim().clone())
+        let to = if comma < names.len() { person(mut d, names[comma + 1..names.len()].trim().clone()) } else { from }
+        d.steps.push(step(kind, from, to, text))
+        return true
+    }
+    false
+}
+
+priv fn message(mut d: Diagram, line: str) -> bool {
+    let colon = line.find(":") ?? line.len()
+    let head = line[0..colon].clone()
+    let arrows = [("<<-->>", "dotted", "both"), ("<<->>", "solid", "both"), ("-->>", "dotted", "arrow"), ("->>", "solid", "arrow"), ("--x", "dotted", "cross"), ("-x", "solid", "cross"),
+        ("--)", "dotted", "open"), ("-)", "solid", "open"), ("-->", "dotted", ""), ("->", "solid", "")]
+    for at in 1..head.len() {
+        for (arrow, kind, end) in arrows {
+            if !found(head, at, arrow) { continue }
+            let a = head[0..at].trim().clone()
+            let b = head[at + arrow.len()..head.len()].trim().clone()
+            let on = b.starts_with("+")
+            let off = b.starts_with("-")
+            if on || off { b = b[1..b.len()].trim().clone() }
+            if a.len() == 0 || b.len() == 0 { return false }
+            let from = person(mut d, a)
+            let to = person(mut d, b)
+            let text = if colon < line.len() { label_of(line[colon + 1..line.len()].clone(), TEXT_COLS) } else { "" }
+            d.steps.push(Step { kind: "message", from, to, text, line: kind.clone(), head: end.clone() })
+            if on { d.steps.push(step("on", to, to, "")) }
+            if off { d.steps.push(step("off", from, from, "")) }
+            return true
+        }
+    }
+    false
+}

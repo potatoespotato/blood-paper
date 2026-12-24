@@ -1,0 +1,28 @@
+namespace paper
+
+const LISTING: str = "Literata\t\nJetBrains Mono\t100\nJetBrains Mono\t\nMono Jet\t100\nПТ Моно\t100\nA&B 'x'\t\n\t100\n"
+
+test "faces join into one family" {
+    let all = families(LISTING)
+    assert all.len() == 5
+    assert find_fonts(all, "", false).found == 5
+    assert find_fonts(all, "", true).total == 3
+}
+
+test "words match in any order, and a name that begins with the query leads" {
+    let r = find_fonts(families(LISTING), "mono JET", false)
+    assert r.found == 2
+    let lead = r.html.find("data-name=\"Mono Jet\"") ?? 9999
+    assert lead < (r.html.find("data-name=\"JetBrains Mono\"") ?? 0)
+    assert r.html.contains("<mark>Jet</mark>Brains <mark>Mono</mark>")
+    assert find_fonts(families(LISTING), "jet serif", false).found == 0
+}
+
+test "Russian names ignore case" {
+    assert find_fonts(families(LISTING), "моно", false).html.contains("ПТ <mark>Моно</mark>")
+}
+
+test "a font name cannot leave its attribute" {
+    let r = find_fonts(families(LISTING), "a&b", false)
+    assert r.html.contains("data-name=\"A&amp;B 'x'\" style=\"font-family:'A&amp;B x'\"")
+}

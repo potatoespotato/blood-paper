@@ -1,0 +1,43 @@
+/// Shows HTML files as pages. Every page gets an origin of its own, so it can neither read this server's
+/// answers nor change settings; scripts and the network are for folders the user trusts.
+namespace paper
+
+const SANDBOX: str = "allow-popups allow-popups-to-escape-sandbox"
+
+/// The folders in the settings' `trusted` list.
+pub fn trusted_dirs(prefs: str) -> Vec<str> {
+    let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(prefs), 16)? } catch { std.json.Bad { .. } => .Null }
+    let out: Vec<str> = []
+    if (all.get("trusted") ?? std.json.Value.Null) is .List { items } {
+        for i in 0..items.len() { if items[i] is .Str { value } { out.push(value.clone()) } }
+    }
+    out
+}
+
+/// Whether the file at `full`, a path without links, lies in one of `dirs` or below it.
+pub fn trusts(dirs: Vec<str>, full: str) -> bool {
+    for dir in dirs {
+        if dir.starts_with("/") && full.starts_with(if dir.ends_with("/") { dir.clone() } else { "$dir/" }) { return true }
+    }
+    false
+}
+
+/// What the page may do. `host` is this server as the browser named it.
+pub fn page_policy(trusted: bool, host: str) -> str {
+    if trusted { return "sandbox $SANDBOX allow-scripts allow-forms allow-modals" }
+    "sandbox $SANDBOX; default-src 'none'; style-src http://$host 'unsafe-inline'; img-src http://$host data:; media-src http://$host data:; font-src data:; form-action 'none'; base-uri 'none'"
+}
+
+/// A path from an address; empty when it is not valid.
+pub fn decoded(path: str) -> str {
+    let out = ""
+    try { std.url.decode_segment(path, mut out)?; out } catch { std.Malformed { .. } => "" }
+}
+
+/// A file as the page's own address, so that relative links in it work.
+pub fn page_file(root: str, path: str, host: str, prefs: str) -> http.Response needs { std.sys.Fs } {
+    let .Some(full) = inside(root, path) else { return refuse(404, "file not found") }
+    let bytes = try { std.sys.Fs.read(full)? } catch { std.sys.IoError { .. } => return refuse(404, "file not found") }
+    http.Response.bytes(200, bytes).with_content_type(mime_of(path))
+        .with_header("Content-Security-Policy", page_policy(trusts(trusted_dirs(prefs), full), host))
+}

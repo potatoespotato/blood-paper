@@ -1,0 +1,22 @@
+namespace paper
+
+test "a folder is trusted with everything below it and nothing beside it" {
+    let dirs = trusted_dirs("{\"trusted\":[\"/home/me/reports\", 5, \"relative\"]}")
+    assert dirs.len() == 2
+    assert trusts(dirs, "/home/me/reports/a.html")
+    assert trusts(dirs, "/home/me/reports/2026/a.html")
+    assert !trusts(dirs, "/home/me/reports-old/a.html")
+    assert !trusts(dirs, "/home/me/a.html")
+    assert !trusts(dirs, "relative/a.html")
+    assert trusts(["/"], "/a.html")
+    assert trusted_dirs("broken").len() == 0
+}
+
+test "only a trusted page runs scripts, and none shares the origin of paper" {
+    let plain = page_policy(false, "localhost:7410")
+    let full = page_policy(true, "localhost:7410")
+    assert plain.contains("default-src 'none'")
+    assert !plain.contains("allow-scripts")
+    assert full.contains("allow-scripts")
+    assert !plain.contains("allow-same-origin") && !full.contains("allow-same-origin")
+}

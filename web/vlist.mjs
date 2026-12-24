@@ -1,0 +1,166 @@
+import { Geometry } from './geometry.mjs';
+
+const PAGE = 200;
+const KEEP_PAGES = 40;
+const EXTRA_ROWS = 30;
+
+export function rowHtml(number, html) {
+  return `<span class="ln">${number}</span><span>${html}</span>`;
+}
+
+/** The selected text; the rows of a wrapped line are joined again. Null leaves the copy to the browser. */
+export function copiedText(selection) {
+  if (!selection?.rangeCount || selection.isCollapsed) return null;
+  const rows = [...selection.getRangeAt(0).cloneContents().querySelectorAll('.row')];
+  if (!rows.length) return null;
+  return rows.map((row, i) => {
+    row.querySelector('.ln')?.remove();
+    return (i && !row.classList.contains('cont') ? '\n' : '') + row.textContent;
+  }).join('');
+}
+
+/** A code file of any length: only the rows near the screen exist, pages of lines load as they come into view. */
+export class VirtualList {
+  /**
+   * With `wrap`, a long line takes several rows, and the pages tell which line each row belongs to.
+   * @param load (from, count) => Promise<{rev, rows, nums, cont}>, counted in rows
+   * @param onStale called when the server answers with another revision of the file
+   */
+  constructor(host, { lines, rows, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove }) {
+    Object.assign(this, { rows, wrap, rev, rowHeight, load, onStale, onMove });
+    this.pages = new Map();
+    this.waiting = new Set();
+    this.shown = new Map();
+    this.target = -1;
+    this.topLine = line;
+    this.el = document.createElement('div');
+    this.el.className = 'vlist';
+    this.el.tabIndex = 0;
+    this.el.dataset.lang = lang;
+    this.el.style.setProperty('--row-h', `${rowHeight}px`);
+    this.el.style.setProperty('--gutter-w', `${String(lines).length + 3}ch`);
+    this.size = document.createElement('div');
+    this.size.className = 'vlist-size';
+    this.size.style.width = `${(wrap || width) + String(lines).length + 6}ch`;
+    this.size.style.fontFamily = 'var(--font-mono)';
+    this.size.style.fontSize = 'calc(var(--font-size) * var(--code-font-scale, 0.92))';
+    this.el.append(this.size);
+    host.replaceChildren(this.el);
+    this.geometry = new Geometry(rows, rowHeight, this.el.clientHeight);
+    this.size.style.height = `${this.geometry.height}px`;
+    // A chosen number of characters fits even when the page is set narrower.
+    const missing = this.size.offsetWidth - this.el.clientWidth;
+    if (wrap && missing > 0) this.el.style.maxWidth = `${this.el.offsetWidth + missing}px`;
+    this.el.addEventListener('scroll', () => this.scrolled(), { passive: true });
+    this.el.addEventListener('copy', (event) => {
+      const text = copiedText(getSelection());
+      if (text === null) return;
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+    });
+    this.observer = new ResizeObserver(() => this.resized());
+    this.observer.observe(this.el);
+    this.draw();
+  }
+
+  destroy() {
+    this.closed = true;
+    clearTimeout(this.timer);
+    this.observer.disconnect();
+  }
+
+  get topRow() { return Math.floor(this.geometry.top / this.rowHeight); }
+
+  /** The line of a row, from 0; undefined until its page has loaded. */
+  lineOf(row) {
+    if (!this.wrap) return row;
+    const num = this.pages.get(Math.floor(row / PAGE))?.nums[row % PAGE];
+    return num && num - 1;
+  }
+
+  scrolled() {
+    const wanted = this.geometry.scrolled(this.el.scrollTop);
+    if (Math.abs(wanted - this.el.scrollTop) >= 1) this.el.scrollTop = wanted;
+    this.draw();
+  }
+
+  resized() {
+    const top = this.geometry.top;
+    this.geometry.resize(this.el.clientHeight);
+    this.size.style.height = `${this.geometry.height}px`;
+    this.el.scrollTop = this.geometry.moveTo(top);
+    this.draw();
+  }
+
+  /** Shows `row` at the top; with `mark`, a line from 0, a third of the way down and that line marked. */
+  goTo(row, mark = -1) {
+    this.target = mark;
+    const lead = mark >= 0 ? this.geometry.view / 3 : 0;
+    this.el.scrollTop = this.geometry.moveTo(row * this.rowHeight - lead);
+    for (const [i, box] of this.shown) this.fill(box, i);
+    this.draw();
+  }
+
+  draw() {
+    const [first, last] = this.geometry.range(EXTRA_ROWS);
+    for (const [i, row] of this.shown) {
+      if (i < first || i >= last) { row.remove(); this.shown.delete(i); }
+    }
+    let previous;
+    for (let i = first; i < last; i++) {
+      let row = this.shown.get(i);
+      if (!row) {
+        row = document.createElement('div');
+        this.fill(row, i);
+        this.shown.set(i, row);
+        // In the order of the text, so that a selection runs through the rows as they look.
+        if (previous) previous.after(row); else this.size.prepend(row);
+      }
+      row.style.top = `${i * this.rowHeight - this.geometry.offset}px`;
+      previous = row;
+    }
+    this.moved();
+    // A short wait skips the pages a fast drag only passes over.
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.fetchVisible(), 30);
+  }
+
+  moved() {
+    this.topLine = this.lineOf(this.topRow) ?? this.topLine;
+    this.onMove?.(this.topLine);
+  }
+
+  fill(row, i) {
+    const page = this.pages.get(Math.floor(i / PAGE));
+    const line = this.lineOf(i);
+    const cont = this.wrap > 0 && !!page && (i % PAGE ? page.nums[i % PAGE] === page.nums[i % PAGE - 1] : page.cont);
+    row.className = `row${line === this.target ? ' target' : ''}${cont ? ' cont' : ''}`;
+    row.innerHTML = rowHtml(cont || line === undefined ? '' : line + 1, page?.rows[i % PAGE] ?? '');
+  }
+
+  fetchVisible() {
+    const [first, last] = this.geometry.range(PAGE / 2);
+    for (let p = Math.floor(first / PAGE); p * PAGE < last; p++) {
+      const known = this.pages.get(p);
+      if (known) { this.pages.delete(p); this.pages.set(p, known); } else this.fetchPage(p);
+    }
+  }
+
+  async fetchPage(p) {
+    if (this.waiting.has(p)) return;
+    this.waiting.add(p);
+    try {
+      const page = await this.load(p * PAGE, PAGE);
+      if (this.closed) return;
+      if (page.rev !== this.rev) { this.onStale(); return; }
+      this.pages.set(p, page);
+      while (this.pages.size > KEEP_PAGES) this.pages.delete(this.pages.keys().next().value);
+      for (const [i, row] of this.shown) if (Math.floor(i / PAGE) === p) this.fill(row, i);
+      this.moved();
+    } catch (error) {
+      console.warn('lines', p, error);
+    } finally {
+      this.waiting.delete(p);
+    }
+  }
+}

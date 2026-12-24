@@ -1,0 +1,96 @@
+/// Search over the font families of this machine.
+namespace paper
+
+/// One family. `key` is its folded name, which queries are matched against.
+priv struct Family { name: str, key: str, fixed: bool }
+
+@derive(std.Json)
+struct FontList { total: u64, found: u64, html: str }
+
+/// Families from fontconfig's `name<TAB>spacing` lines, one line per face, sorted by name.
+/// A family is fixed-width when any of its faces is: spacing 90 or more.
+pub fn families(listing: str) -> Vec<Family> {
+    let faces: Vec<Family> = []
+    for line in listing.lines() {
+        let tab = line.find("\t") ?? continue
+        let name = line[0..tab].trim().clone()
+        if name.len() == 0 { continue }
+        let spacing = std.num.parse_u64(line[tab + 1..line.len()].trim()) ?? 0
+        faces.push(Family { key: folded(name), name, fixed: spacing >= 90 })
+    }
+    faces.sort_by_key({ f => f.key.clone() })
+    let out: Vec<Family> = []
+    for f in faces {
+        let n = out.len()
+        if n > 0 && out[n - 1].key == f.key {
+            if f.fixed { out[n - 1].fixed = true }
+        } else {
+            out.push(f.clone())
+        }
+    }
+    out
+}
+
+/// Every word of the query must occur in the name, in any order: `mono jet` finds JetBrains Mono.
+/// Names that begin with the first word come first.
+pub fn find_fonts(all: Vec<Family>, query: str, fixed_only: bool) -> FontList {
+    let words: Vec<str> = []
+    for w in folded(query).split(" ") { if w.len() > 0 { words.push(w.clone()) } }
+    let first = std.bytes.Bytes.new()
+    let rest = std.bytes.Bytes.new()
+    let total: u64 = 0
+    let found: u64 = 0
+    for f in all {
+        if fixed_only && !f.fixed { continue }
+        total += 1
+        let hits = hits_of(f.key, words) ?? continue
+        found += 1
+        if words.len() > 0 && f.key.starts_with(words[0]) { push_font(mut first, f.name, hits) } else { push_font(mut rest, f.name, hits) }
+    }
+    first.push_bytes(rest)
+    FontList { total, found, html: first.to_str() ?? "" }
+}
+
+/// Where the words stand in `key`, merged and in order; none when a word is missing.
+priv fn hits_of(key: str, words: Vec<str>) -> Option<Vec<Hit>> {
+    let hits: Vec<Hit> = []
+    for w in words {
+        let at = key.find(w) ?? return .None
+        hits.push(Hit { start: at, end: at + w.len() })
+    }
+    hits.sort_by_key({ h => h.start })
+    let out: Vec<Hit> = []
+    for h in hits {
+        let n = out.len()
+        if n > 0 && h.start <= out[n - 1].end { out[n - 1].end = std.num.max(out[n - 1].end, h.end) } else { out.push(h) }
+    }
+    .Some(out)
+}
+
+/// A row that shows the name in its own font.
+priv fn push_font(mut out: std.bytes.Bytes, name: str, hits: Vec<Hit>) {
+    out.push_str("<div class=\"font\" role=\"option\" data-name=\"")
+    push_escaped(mut out, std.bytes.of_str(name))
+    out.push_str("\" style=\"font-family:'")
+    push_escaped(mut out, std.bytes.of_str(name.replace("\\", "").replace("'", "")))
+    out.push_str("'\">")
+    push_line(mut out, name, [], hits)
+    out.push_str("</div>")
+}
+
+priv fn folded(s: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    fold(mut b)
+    b.to_str() ?? ""
+}
+
+priv fn read_families() -> Vec<Family> needs { std.sys.Process, std.sys.Stdio } {
+    let c = std.sys.command("fc-list")
+    c.args = ["-f", "%{family[0]}\t%{spacing}\n"]
+    c.timeout_ns = 5_000_000_000
+    try { families(std.sys.Process.run(c)?.stdout) } catch {
+        std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("paper: fc-list: $kind"); [] },
+        std.sys.Nonzero { .. } => { std.sys.Stdio.eprintln("paper: fc-list failed"); [] },
+    }
+}

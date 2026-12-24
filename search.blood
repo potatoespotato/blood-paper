@@ -1,0 +1,105 @@
+namespace paper
+
+pub const CONTEXT: u64 = 2
+const MAX_HITS: u64 = 500
+const BUDGET_NS: u64 = 2_000_000_000
+
+/// Consecutive lines around one or more matches. `from` counts from 0.
+@derive(std.Json)
+pub struct Hunk { pub from: u64, pub rows: Vec<str>, pub hits: Vec<u64> }
+
+@derive(std.Json)
+pub struct FileHits { pub path: str, pub lang: str, pub lines: u64, pub hunks: Vec<Hunk> }
+
+@derive(std.Json)
+pub struct Found { pub files: Vec<FileHits>, pub hits: u64, pub partial: bool }
+
+pub struct Query { pub needle: str, pub case_sensitive: bool, pub word: bool }
+
+priv fn word_byte(s: [u8], i: u64) -> bool { i < s.len() && is_word(s[i]) }
+
+/// Every match as an offset into `hay`, which is folded already when case is ignored.
+priv fn offsets(hay: [u8], needle: [u8], word: bool, limit: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n = hay.len()
+    let at: u64 = 0
+    while at < n && out.len() < limit {
+        let i = std.bytes.find(hay, at, n, needle)
+        if i >= n { break }
+        at = i + needle.len()
+        if word && ((i > 0 && word_byte(hay, i - 1)) || word_byte(hay, at)) { at = i + 1; continue }
+        out.push(i)
+    }
+    out
+}
+
+/// Turns match offsets into hunks, joining those whose context touches.
+pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
+    let out: Vec<Hunk> = []
+    let i: u64 = 0
+    while i < at.len() {
+        let line = line_of(d, at[i])
+        let from = if line > CONTEXT { line - CONTEXT } else { 0 }
+        let last = line
+        let hit_lines: Vec<u64> = []
+        let marks: Vec<Vec<Hit>> = []
+        while i < at.len() {
+            line = line_of(d, at[i])
+            if line > last + CONTEXT * 2 + 1 { break }
+            last = line
+            while marks.len() <= line - from { marks.push([]) }
+            let start = at[i] - d.starts[line]
+            marks[line - from].push(Hit { start, end: start + len })
+            if hit_lines.len() == 0 || hit_lines[hit_lines.len() - 1] != line { hit_lines.push(line) }
+            i += 1
+        }
+        let to = std.num.min(last + CONTEXT + 1, d.lines())
+        out.push(Hunk { from, rows: d.html(from, to, marks), hits: hit_lines })
+    }
+    out
+}
+
+/// The line that holds byte `at`.
+priv fn line_of(d: Doc, at: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = d.lines()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if d.starts[mid] <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+pub fn find_in(mut d: Doc, q: Query, limit: u64) -> (Vec<Hunk>, u64) {
+    let needle = std.bytes.Bytes.new()
+    needle.push_str(q.needle)
+    let at = if q.case_sensitive {
+        offsets(std.bytes.of_str(d.text), needle, q.word, limit)
+    } else {
+        fold(mut needle)
+        let hay = std.bytes.Bytes.new()
+        hay.push_str(d.text)
+        fold(mut hay)
+        offsets(hay, needle, q.word, limit)
+    }
+    let count = at.len()
+    (hunks_of(mut d, at, needle.len()), count)
+}
+
+/// Searches `paths` in order until the hit limit or the time budget is reached.
+pub fn search(root: str, paths: Vec<str>, q: Query, rules: Rules) -> Found needs { std.sys.Fs, std.sys.Clock } {
+    let found = Found { files: [], hits: 0, partial: false }
+    if q.needle.trim().len() == 0 { return found }
+    let deadline = std.sys.Clock.now() + BUDGET_NS
+    for path in paths {
+        if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
+        let docs: Vec<Doc> = []
+        try { open_doc(mut docs, root, path, rules)? } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
+        let (hunks, count) = find_in(mut docs[0], q, MAX_HITS - found.hits)
+        if count == 0 { continue }
+        found.hits += count
+        if found.hits >= MAX_HITS { found.partial = true }
+        found.files.push(FileHits { path: path.clone(), lang: docs[0].lang.id.clone(), lines: docs[0].lines(), hunks })
+    }
+    found
+}

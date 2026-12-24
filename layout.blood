@@ -1,0 +1,691 @@
+/// Places the nodes of a graph in layers along the direction of its arrows. A group is laid out first and then
+/// takes part in the graph around it as one big node, so groups never overlap what is outside them.
+/// Sizes are pixels at 12px type; the browser draws nodes in exactly these sizes.
+namespace paper
+
+const LINE_H: i64 = 18
+/// A character of a monospaced 12px font, in tenths of a pixel.
+const CHAR_W: i64 = 74
+const GAP: i64 = 52
+const GAP_LABELED: i64 = 26
+const BESIDE: i64 = 28
+const PORT: i64 = 20
+const GROUP_PAD: i64 = 18
+/// The title of a group and a free lane below it.
+const GROUP_HEAD: i64 = 40
+/// Middles of blocks and labels lie on this grid, on which the browser draws the lines.
+const CELL: i64 = 10
+/// Room for the straight end of a line at a block.
+const STUB: i64 = 20
+const ROUNDS: u64 = 12
+/// Lines curve through lower layers.
+const TALL_LAYER: i64 = 56
+/// Edges cut into one piece per layer; a graph with more is not drawn.
+const MAX_PIECES: u64 = 4000
+
+/// One level to place. `along` is the size in the direction of the arrows, `across` the other one.
+/// `flat` is set when the arrows run sideways.
+struct Level { across: Vec<i64>, along: Vec<i64>, edges: Vec<Way>, flat: bool }
+
+/// `out` and `into` are how far the ends are from the middles of their items: a line may lead to a node deep in a group.
+struct Way { from: u64, to: u64, across: i64, along: i64, out: i64, into: i64 }
+
+/// Middles of the items and, for every edge, the points it passes with the index of its label's point.
+struct Placed { across: Vec<i64>, along: Vec<i64>, via: Vec<Vec<Point>>, mid: Vec<u64>, wide: i64, deep: i64 }
+
+fn text_size(label: str) -> (i64, i64) {
+    let cols: u64 = 0
+    let lines: i64 = 0
+    for l in label.lines() { cols = std.num.max(cols, std.text.str_width(l)); lines += 1 }
+    ((cols.to_i64() * CHAR_W + 9) / 10, std.num.max(lines, 1) * LINE_H)
+}
+
+/// Shapes whose lines all meet in the middle of a side.
+priv fn pointed(shape: str) -> bool {
+    match shape { "diamond" | "circle" | "hexagon" | "start" | "stop" => true, _ => false }
+}
+
+fn size_node(mut n: Node) {
+    match n.shape {
+        "start" | "stop" => { n.w = 18; n.h = 18; return },
+        "bar" => { n.w = 70; n.h = 8; return },
+        "diamond" => if n.label.len() == 0 { n.w = 34; n.h = 34; return },
+        _ => (),
+    }
+    let (w, h) = text_size(n.label)
+    for r in n.rows { w = std.num.max(w, text_size(r).0) }
+    let (nw, nh) = match n.shape {
+        "diamond" => (w * 3 / 2 + 40, h * 3 / 2 + 34),
+        "circle" => (std.num.max(w, h) + 30, std.num.max(w, h) + 30),
+        "hexagon" | "stadium" | "sub" => (w + 46, h + 18),
+        "cylinder" => (w + 30, h + 34),
+        "entity" => (w + 28, h + 14 + n.rows.len().to_i64() * LINE_H + if n.rows.len() > 0 { 10 } else { 0 }),
+        _ => (w + 28, h + 18),
+    }
+    n.w = std.num.max(nw, 44)
+    n.h = nh
+}
+
+/// Gives every node its size and place. False when the graph is too tangled to draw.
+pub fn place(mut d: Diagram) -> bool {
+    if d.placed { return true }
+    let n = d.nodes.len()
+    let ins: Vec<i64> = []
+    let outs: Vec<i64> = []
+    for _ in 0..n + d.groups.len() { ins.push(0); outs.push(0) }
+    for e in d.edges { outs[e.from] += 1; ins[e.to] += 1 }
+    let flat = d.dir == "LR" || d.dir == "RL"
+    for i in 0..n {
+        size_node(mut d.nodes[i])
+        // Room for the ends of all lines on one side.
+        let side = std.num.max(ins[i], outs[i]) * PORT + 16
+        if pointed(d.nodes[i].shape) { continue }
+        if d.nodes[i].shape == "bar" && flat { d.nodes[i].w = 8; d.nodes[i].h = 70 }
+        if flat { d.nodes[i].h = std.num.max(d.nodes[i].h, side) } else { d.nodes[i].w = std.num.max(d.nodes[i].w, side) }
+    }
+    make_stacks(mut d)
+    let sizes: Vec<Point> = []
+    let spots: Vec<Point> = []
+    for i in 0..n + d.groups.len() {
+        sizes.push(if i < n { Point { x: d.nodes[i].w, y: d.nodes[i].h } } else { Point { x: 0, y: 0 } })
+        spots.push(Point { x: 0, y: 0 })
+    }
+    // The level each edge was routed on, to move its points along with that level.
+    let level_of: Vec<u64> = []
+    for _ in d.edges { level_of.push(NONE) }
+    if place_level(mut d, NONE, mut sizes, mut spots, mut level_of) is .None { return false }
+    // Places are relative to the group around them until here. Groups come before the groups inside them.
+    for g in 0..d.groups.len() {
+        if d.groups[g].parent != NONE { spots[n + g] = add(spots[n + g], spots[n + d.groups[g].parent]) }
+    }
+    for i in 0..n {
+        let at = if d.nodes[i].group == NONE { spots[i] } else { add(spots[i], spots[n + d.nodes[i].group]) }
+        // Blocks of a column keep their distances.
+        let stacked = d.nodes[i].group != NONE && d.groups[d.nodes[i].group].dir == "stack"
+        d.nodes[i].x = on_grid(at.x)
+        d.nodes[i].y = if stacked { at.y } else { on_grid(at.y) }
+    }
+    for e in 0..d.edges.len() {
+        if level_of[e] == NONE { continue }
+        let move_by = spots[n + level_of[e]]
+        for k in 0..d.edges[e].via.len() { 
+            let p = add(d.edges[e].via[k], move_by)
+            d.edges[e].via[k] = Point { x: on_grid(p.x), y: on_grid(p.y) }
+        }
+    }
+    true
+}
+
+priv fn on_grid(v: i64) -> i64 { std.i64.div_floor(v + CELL / 2, CELL) * CELL }
+
+const STACK_FROM: u64 = 3
+const STACK_MOST: u64 = 6
+/// A taller column would make the picture longer than it makes it narrower.
+const STACK_TALL: i64 = 440
+const STACK_GAP: i64 = 12
+const STACK_PAD: i64 = 12
+
+/// Blocks that hang on the same other one by a single line of the same kind go into columns instead of a wide row.
+priv fn make_stacks(mut d: Diagram) {
+    let n = d.nodes.len()
+    let degree: Vec<u64> = []
+    let line: Vec<u64> = []
+    for _ in 0..n { degree.push(0); line.push(NONE) }
+    for k in 0..d.edges.len() {
+        let e = d.edges[k].clone()
+        for end in [e.from, e.to] { if end < n { degree[end] += 1; line[end] = k } }
+    }
+    let used: Vec<bool> = []
+    for _ in 0..n { used.push(false) }
+    for i in 0..n {
+        if used[i] || !hangs(d, degree, line, i) { continue }
+        let own: Vec<u64> = []
+        for j in i..n { if !used[j] && hangs(d, degree, line, j) && alike(d, line[i], i, line[j], j) { own.push(j) } }
+        for j in own { used[j] = true }
+        if own.len() < STACK_FROM { continue }
+        let tall: i64 = 0
+        let wide: i64 = 0
+        let text: i64 = 0
+        for j in own {
+            tall += d.nodes[j].h + STACK_GAP
+            wide = std.num.max(wide, d.nodes[j].w)
+            let label = d.edges[line[j]].label.clone()
+            if label.len() > 0 { text = std.num.max(text, text_size(label).0 + 14) }
+        }
+        let columns = std.num.max((own.len() + STACK_MOST - 1) / STACK_MOST, ((tall + STACK_TALL - 1) / STACK_TALL).to_u64())
+        if own.len() / columns < 2 { continue }
+        for c in 0..columns {
+            let g = d.groups.len()
+            d.groups.push(Group { id: "stack $g", label: "", parent: d.nodes[i].group, dir: "stack", inset: STACK_PAD + 34 + text })
+            for k in own.len() * c / columns..own.len() * (c + 1) / columns { d.nodes[own[k]].w = wide; line[own[k]] = NONE - 1 - g }
+        }
+        for j in own { d.nodes[j].group = NONE - 1 - line[j] }
+    }
+}
+
+/// Whether a node has one line only, to a node beside it in the same group, whose layers run down the page.
+priv fn hangs(d: Diagram, degree: Vec<u64>, line: Vec<u64>, i: u64) -> bool {
+    if degree[i] != 1 || pointed(d.nodes[i].shape) || d.nodes[i].shape == "note" || d.nodes[i].shape == "bar" { return false }
+    let e = d.edges[line[i]].clone()
+    let hub = if e.from == i { e.to } else { e.from }
+    if hub >= d.nodes.len() || d.nodes[hub].group != d.nodes[i].group || e.line == "none" { return false }
+    let g = d.nodes[i].group
+    let dir = if g != NONE && d.groups[g].dir.len() > 0 { d.groups[g].dir.clone() } else { d.dir.clone() }
+    dir == "TB" || dir == "BT"
+}
+
+/// Whether two lines join the same block in the same way.
+priv fn alike(d: Diagram, a: u64, i: u64, b: u64, j: u64) -> bool {
+    let p = d.edges[a].clone()
+    let q = d.edges[b].clone()
+    (p.from == i) == (q.from == j) && (if p.from == i { p.to == q.to } else { p.from == q.from }) && p.line == q.line && p.start == q.start && p.end == q.end
+}
+
+/// Puts the blocks of a column under each other.
+priv fn place_stack(mut d: Diagram, g: u64, mut spots: Vec<Point>) -> Point {
+    let wide: i64 = 0
+    let tall = STACK_PAD * 2 - STACK_GAP
+    for n in d.nodes { if n.group == g { wide = n.w; tall += n.h + STACK_GAP } }
+    let size = Point { x: d.groups[g].inset + wide + STACK_PAD, y: tall }
+    let y = STACK_PAD - tall / 2
+    for i in 0..d.nodes.len() {
+        if d.nodes[i].group != g { continue }
+        spots[i] = Point { x: size.x / 2 - STACK_PAD - wide / 2, y: y + d.nodes[i].h / 2 }
+        y += d.nodes[i].h + STACK_GAP
+    }
+    size
+}
+
+/// The column an end of an edge lies in, when that is directly in `level`.
+priv fn stack_of(d: Diagram, item: u64) -> u64 {
+    if item >= d.nodes.len() || d.nodes[item].group == NONE { return NONE }
+    if d.groups[d.nodes[item].group].dir == "stack" { d.nodes[item].group } else { NONE }
+}
+
+priv fn add(a: Point, b: Point) -> Point { Point { x: a.x + b.x, y: a.y + b.y } }
+
+/// The item directly inside `level` that `item` is or lies in.
+priv fn lift(d: Diagram, item: u64, level: u64) -> Option<u64> {
+    let at = item
+    loop {
+        let up = parent_of(d, at)
+        if up == level { return .Some(at) }
+        if up == NONE { return .None }
+        at = d.nodes.len() + up
+    }
+}
+
+/// How far across the layers `item` is from the middle of the group it lies in directly under `level`.
+priv fn offset_in(d: Diagram, spots: Vec<Point>, item: u64, level: u64, flat: bool) -> i64 {
+    let at = item
+    let off: i64 = 0
+    loop {
+        let up = parent_of(d, at)
+        if up == level || up == NONE { return off }
+        off += if flat { spots[at].y } else { spots[at].x }
+        at = d.nodes.len() + up
+    }
+}
+
+/// Places what is directly inside `level` and gives its size. Spots are relative to the middle of the level.
+priv fn place_level(mut d: Diagram, level: u64, mut sizes: Vec<Point>, mut spots: Vec<Point>, mut level_of: Vec<u64>) -> Option<Point> {
+    if level != NONE && d.groups[level].dir == "stack" { return .Some(place_stack(mut d, level, mut spots)) }
+    let n = d.nodes.len()
+    let items: Vec<u64> = []
+    for i in 0..n + d.groups.len() {
+        if parent_of(d, i) != level { continue }
+        if i >= n { sizes[i] = place_level(mut d, i - n, mut sizes, mut spots, mut level_of) ?? return .None }
+        items.push(i)
+    }
+    let dir = if level != NONE && d.groups[level].dir.len() > 0 { d.groups[level].dir.clone() } else { d.dir.clone() }
+    let flat = dir == "LR" || dir == "RL"
+    let l = Level { across: [], along: [], edges: [], flat }
+    let slot: Vec<u64> = []
+    for _ in 0..n + d.groups.len() { slot.push(NONE) }
+    for i in items {
+        slot[i] = l.across.len()
+        l.across.push(if flat { sizes[i].y } else { sizes[i].x })
+        l.along.push(if flat { sizes[i].x } else { sizes[i].y })
+    }
+    let routed: Vec<u64> = []
+    let joined: Vec<u64> = []
+    for e in 0..d.edges.len() {
+        let .Some(a) = lift(d, d.edges[e].from, level) else { continue }
+        let .Some(b) = lift(d, d.edges[e].to, level) else { continue }
+        if a == b { continue }
+        // All lines of a column come in as one, along its left side.
+        let from_stack = stack_of(d, d.edges[e].from)
+        let to_stack = stack_of(d, d.edges[e].to)
+        if from_stack != NONE || to_stack != NONE {
+            let stack = if from_stack != NONE { from_stack } else { to_stack }
+            let seen = false
+            for s in joined { if s == stack { seen = true } }
+            if seen { continue }
+            joined.push(stack)
+            let rail = STACK_PAD - sizes[n + stack].x / 2
+            l.edges.push(Way { from: slot[a], to: slot[b], across: 0, along: 0, out: if from_stack != NONE { rail } else { 0 }, into: if to_stack != NONE { rail } else { 0 } })
+            routed.push(NONE)
+            continue
+        }
+        let (w, h): (i64, i64) = if d.edges[e].label.len() > 0 { text_size(d.edges[e].label) } else { (0, 0) }
+        if w > 0 { w += 14 }
+        l.edges.push(Way { from: slot[a], to: slot[b], across: if flat { h } else { w }, along: if flat { w } else { h },
+            out: offset_in(d, spots, d.edges[e].from, level, flat), into: offset_in(d, spots, d.edges[e].to, level, flat) })
+        routed.push(e)
+    }
+    let p = layered(l) ?? return .None
+    let back = dir == "BT" || dir == "RL"
+    // The title of a group takes room above what is in it.
+    let down = if level == NONE { 0 } else { GROUP_HEAD / 2 }
+    for i in items { spots[i] = add(turned(p, flat, back, p.across[slot[i]], p.along[slot[i]]), Point { x: 0, y: down }) }
+    for k in 0..routed.len() {
+        let e = routed[k]
+        if e == NONE { continue }
+        level_of[e] = level
+        d.edges[e].mid = p.mid[k]
+        for q in p.via[k] { d.edges[e].via.push(add(turned(p, flat, back, q.x, q.y), Point { x: 0, y: down })) }
+    }
+    let size = if flat { Point { x: p.deep, y: p.wide } } else { Point { x: p.wide, y: p.deep } }
+    if level == NONE { return .Some(size) }
+    let title = text_size(d.groups[level].label).0 + 20
+    .Some(Point { x: std.num.max(size.x, title) + GROUP_PAD * 2, y: size.y + GROUP_PAD * 2 + GROUP_HEAD })
+}
+
+/// A point of the level as it lies on screen, from the middle of the level.
+priv fn turned(p: Placed, flat: bool, back: bool, across: i64, along: i64) -> Point {
+    let x = across - p.wide / 2
+    let y = if back { p.deep / 2 - along } else { along - p.deep / 2 }
+    if flat { Point { x: y, y: x } } else { Point { x, y } }
+}
+
+/// Marks edges that would close a cycle: these run against the layers.
+priv fn back_edges(l: Level) -> Vec<bool> {
+    let n = l.across.len()
+    let out: Vec<Vec<u64>> = []
+    for _ in 0..n { out.push([]) }
+    let back: Vec<bool> = []
+    for e in 0..l.edges.len() { out[l.edges[e].from].push(e); back.push(false) }
+    let state: Vec<u64> = []
+    let next: Vec<u64> = []
+    for _ in 0..n { state.push(0); next.push(0) }
+    for root in 0..n {
+        if state[root] != 0 { continue }
+        let path: Vec<u64> = [root]
+        state[root] = 1
+        while path.len() > 0 {
+            let v = path[path.len() - 1]
+            if next[v] == out[v].len() { state[v] = 2; let _done = path.pop() ?? break; continue }
+            let e = out[v][next[v]]
+            next[v] += 1
+            let to = l.edges[e].to
+            if state[to] == 1 { back[e] = true }
+            if state[to] == 0 { state[to] = 1; path.push(to) }
+        }
+    }
+    back
+}
+
+/// The layer of every item: one step below everything that points at it.
+priv fn ranks(l: Level, back: Vec<bool>, step: u64) -> Vec<u64> {
+    let n = l.across.len()
+    let rank: Vec<u64> = []
+    let waits: Vec<u64> = []
+    for _ in 0..n { rank.push(0); waits.push(0) }
+    let high: Vec<u64> = []
+    let low: Vec<u64> = []
+    for e in 0..l.edges.len() {
+        high.push(if back[e] { l.edges[e].to } else { l.edges[e].from })
+        low.push(if back[e] { l.edges[e].from } else { l.edges[e].to })
+    }
+    for e in 0..l.edges.len() { waits[low[e]] += 1 }
+    let roots: Vec<bool> = []
+    let queue: Vec<u64> = []
+    for i in 0..n { roots.push(waits[i] == 0); if waits[i] == 0 { queue.push(i) } }
+    let at: u64 = 0
+    while at < queue.len() {
+        let v = queue[at]
+        at += 1
+        for e in 0..l.edges.len() {
+            if high[e] != v { continue }
+            let to = low[e]
+            rank[to] = std.num.max(rank[to], rank[v] + step)
+            waits[to] -= 1
+            if waits[to] == 0 { queue.push(to) }
+        }
+    }
+    // An item nothing points at moves next to the first one it points at.
+    for i in 0..n {
+        if !roots[i] { continue }
+        let nearest = NONE
+        for e in 0..l.edges.len() { if high[e] == i { nearest = std.num.min(nearest, rank[low[e]]) } }
+        if nearest != NONE { rank[i] = nearest - step }
+    }
+    rank
+}
+
+/// The pieces between neighbouring layers and what is in each layer. Items past the real ones stand for passing edges.
+/// Layers in `split` hold their labels in two rows.
+priv struct Net { across: Vec<i64>, along: Vec<i64>, rank: Vec<u64>, up: Vec<Vec<Piece>>, down: Vec<Vec<Piece>>, layers: Vec<Vec<u64>>, split: Vec<bool>, real: u64 }
+
+/// A piece seen from one end: `here` and `there` are how far its ends are from the middles of the two items.
+priv struct Piece { to: u64, here: i64, there: i64 }
+
+/// More than any `here` or `there`, to compare places in a layer first and ends within an item second.
+const PLACE: i64 = 1_000_000
+const ROW_GAP: i64 = 8
+
+priv fn layered(l: Level) -> Option<Placed> {
+    let n = l.across.len()
+    let labeled = false
+    for e in l.edges { if e.across > 0 { labeled = true } }
+    let step: u64 = if labeled { 2 } else { 1 }
+    let gap = if labeled { GAP_LABELED } else { GAP }
+    let back = back_edges(l)
+    let net = Net { across: l.across.clone(), along: l.along.clone(), rank: ranks(l, back, step), up: [], down: [], layers: [], split: [], real: n }
+    let deepest: u64 = 0
+    for r in net.rank { deepest = std.num.max(deepest, r) }
+    for _ in 0..n { net.up.push([]); net.down.push([]) }
+    let chains: Vec<Vec<u64>> = []
+    let mid: Vec<u64> = []
+    for e in 0..l.edges.len() {
+        let way = l.edges[e]
+        let top = if back[e] { way.to } else { way.from }
+        let end = if back[e] { way.from } else { way.to }
+        let chain: Vec<u64> = []
+        let count = net.rank[end] - net.rank[top] - 1
+        let last = top
+        let off = if back[e] { way.into } else { way.out }
+        let end_off = if back[e] { way.out } else { way.into }
+        for k in 0..count {
+            if net.rank.len() > MAX_PIECES { return .None }
+            let v = net.rank.len()
+            let holds_label = k == count / 2
+            net.across.push(if holds_label { std.num.max(way.across, 8) } else { 8 })
+            net.along.push(if holds_label { way.along } else { 0 })
+            net.rank.push(net.rank[top] + k + 1)
+            net.up.push([Piece { to: last, here: 0, there: off }])
+            net.down.push([])
+            net.down[last].push(Piece { to: v, here: off, there: 0 })
+            chain.push(v)
+            last = v
+            off = 0
+        }
+        net.down[last].push(Piece { to: end, here: off, there: end_off })
+        net.up[end].push(Piece { to: last, here: end_off, there: off })
+        if back[e] {
+            let turned: Vec<u64> = []
+            for k in 0..chain.len() { turned.push(chain[chain.len() - 1 - k]) }
+            chain = turned
+            mid.push(if count > 0 { count - 1 - count / 2 } else { 0 })
+        } else {
+            mid.push(count / 2)
+        }
+        chains.push(chain)
+    }
+    for _ in 0..deepest + 1 { net.layers.push([]) }
+    first_order(mut net)
+    order(mut net)
+    split_labels(mut net, l.flat)
+    let x = spread(net)
+    let out = Placed { across: [], along: [], via: [], mid, wide: 0, deep: 0 }
+    let y: Vec<i64> = []
+    let low: i64 = 0
+    for v in 0..net.rank.len() { y.push(0); low = std.num.min(low, x[v] - net.across[v] / 2) }
+    let at: i64 = 0
+    let heights: Vec<i64> = []
+    for r in 0..net.layers.len() {
+        let tall: i64 = 0
+        for v in net.layers[r] { tall = std.num.max(tall, net.along[v]) }
+        for i in 0..net.layers[r].len() {
+            let low_row = net.split[r] && i % 2 == 1
+            y[net.layers[r][i]] = at + tall / 2 + if low_row { tall + ROW_GAP } else { 0 }
+        }
+        if net.split[r] { tall = tall * 2 + ROW_GAP }
+        heights.push(if net.split[r] { 0 } else { tall })
+        at += tall
+        out.deep = at
+        at += std.num.max(gap, passage(net, x, r))
+    }
+    for v in 0..net.rank.len() { x[v] = x[v] - low; out.wide = std.num.max(out.wide, x[v] + net.across[v] / 2) }
+    for v in 0..n { out.across.push(x[v]); out.along.push(y[v]) }
+    for e in 0..chains.len() {
+        let points: Vec<Point> = []
+        let label = out.mid[e]
+        for k in 0..chains[e].len() {
+            let v = chains[e][k]
+            // Past tall neighbours a line goes straight, from one edge of the layer to the other.
+            let half = if heights[net.rank[v]] > TALL_LAYER { heights[net.rank[v]] / 2 } else { 0 }
+            if back[e] { half = -half }
+            if half != 0 { points.push(Point { x: x[v], y: y[v] - half }) }
+            if k == label { out.mid[e] = points.len() }
+            points.push(Point { x: x[v], y: y[v] })
+            if half != 0 { points.push(Point { x: x[v], y: y[v] + half }) }
+        }
+        out.via.push(points)
+    }
+    .Some(out)
+}
+
+/// The room lines need below a layer: straight ends at the blocks and a lane for each that runs sideways at one place.
+/// Three or more on one side of a block share a lane.
+priv fn passage(net: Net, x: Vec<i64>, r: u64) -> i64 {
+    if r + 1 >= net.layers.len() { return 0 }
+    let lows: Vec<i64> = []
+    let highs: Vec<i64> = []
+    let ends: i64 = 0
+    for v in net.layers[r] {
+        if v < net.real { ends = std.num.max(ends, STUB) }
+        let shared = v < net.real && net.down[v].len() > 2
+        if shared { lows.push(x[v]); highs.push(x[v]) }
+        for u in net.down[v] {
+            let a = x[v] + u.here
+            let b = x[u.to] + u.there
+            if u.to < net.real && net.up[u.to].len() > 2 { continue }
+            if shared {
+                let k = lows.len() - 1
+                lows[k] = std.num.min(lows[k], b)
+                highs[k] = std.num.max(highs[k], b)
+            } else if std.num.max(a, b) - std.num.min(a, b) > CELL / 2 { lows.push(std.num.min(a, b)); highs.push(std.num.max(a, b)) }
+        }
+    }
+    let below: i64 = 0
+    for v in net.layers[r + 1] {
+        if v >= net.real { continue }
+        below = STUB
+        if net.up[v].len() < 3 { continue }
+        let low = x[v]
+        let high = x[v]
+        for u in net.up[v] { low = std.num.min(low, x[u.to] + u.there); high = std.num.max(high, x[u.to] + u.there) }
+        lows.push(low)
+        highs.push(high)
+    }
+    let most: i64 = 0
+    for i in 0..lows.len() {
+        let here: i64 = 0
+        for j in 0..lows.len() { if lows[j] <= lows[i] && highs[j] >= lows[i] { here += 1 } }
+        most = std.num.max(most, here)
+    }
+    ends + below + most * CELL + CELL + CELL / 2
+}
+
+/// Labels wider together than the items above and below them would push the lines far to the sides.
+priv fn split_labels(mut net: Net, flat: bool) {
+    let wide: Vec<i64> = []
+    for layer in net.layers {
+        let sum: i64 = 0
+        for v in layer { sum += net.across[v] + BESIDE }
+        wide.push(sum)
+    }
+    for r in 0..net.layers.len() {
+        let only_lines = r > 0 && r + 1 < net.layers.len()
+        for v in net.layers[r] { if v < net.real { only_lines = false } }
+        net.split.push(!flat && only_lines && net.layers[r].len() > 2 && wide[r] > std.num.max(wide[r - 1], wide[r + 1]))
+    }
+}
+
+/// Items enter their layers in the order a walk along the arrows meets them.
+priv fn first_order(mut net: Net) {
+    let seen: Vec<bool> = []
+    for _ in net.rank { seen.push(false) }
+    for root in 0..net.real {
+        if net.up[root].len() > 0 { continue }
+        let stack: Vec<u64> = [root]
+        while stack.len() > 0 {
+            let v = stack.pop() ?? break
+            if seen[v] { continue }
+            seen[v] = true
+            net.layers[net.rank[v]].push(v)
+            for k in 0..net.down[v].len() { stack.push(net.down[v][net.down[v].len() - 1 - k].to) }
+        }
+    }
+    for v in 0..net.rank.len() { if !seen[v] { net.layers[net.rank[v]].push(v) } }
+}
+
+/// Reorders layers by the middle of their neighbours, sweeping down and up, and keeps the order with fewest crossings.
+priv fn order(mut net: Net) {
+    let best = net.layers.clone()
+    let fewest = crossings(net)
+    for round in 0..ROUNDS {
+        if fewest == 0 { break }
+        let spot = places(net)
+        for k in 0..net.layers.len() {
+            let r = if round % 2 == 0 { k } else { net.layers.len() - 1 - k }
+            let keys: Vec<i64> = []
+            for v in net.layers[r] {
+                let near = if round % 2 == 0 { net.up[v].clone() } else { net.down[v].clone() }
+                let sum: i64 = 0
+                for u in near { sum += spot[u.to] * PLACE + u.there }
+                keys.push(if near.len() > 0 { sum / near.len().to_i64() } else { spot[v] * PLACE })
+            }
+            // Insertion sort: stable, and layers are short.
+            for i in 1..keys.len() {
+                let j = i
+                while j > 0 && keys[j - 1] > keys[j] {
+                    let key = keys[j]
+                    keys[j] = keys[j - 1]
+                    keys[j - 1] = key
+                    let v = net.layers[r][j]
+                    net.layers[r][j] = net.layers[r][j - 1]
+                    net.layers[r][j - 1] = v
+                    j -= 1
+                }
+            }
+            for i in 0..net.layers[r].len() { spot[net.layers[r][i]] = i.to_i64() }
+        }
+        let now = crossings(net)
+        if now < fewest { fewest = now; best = net.layers.clone() }
+    }
+    net.layers = best
+}
+
+priv fn places(net: Net) -> Vec<i64> {
+    let spot: Vec<i64> = []
+    for _ in net.rank { spot.push(0) }
+    for layer in net.layers { for i in 0..layer.len() { spot[layer[i]] = i.to_i64() } }
+    spot
+}
+
+priv fn crossings(net: Net) -> u64 {
+    let spot = places(net)
+    let total: u64 = 0
+    for layer in net.layers {
+        let tops: Vec<i64> = []
+        let ends: Vec<i64> = []
+        for v in layer {
+            for u in net.down[v] {
+                let top = spot[v] * PLACE + u.here
+                let end = spot[u.to] * PLACE + u.there
+                for k in 0..tops.len() { if (tops[k] < top && ends[k] > end) || (tops[k] > top && ends[k] < end) { total += 1 } }
+                tops.push(top)
+                ends.push(end)
+            }
+        }
+    }
+    total
+}
+
+/// Middles across the layers: every item is drawn to its neighbours, edges that pass several layers strongly, to keep them straight.
+priv fn spread(net: Net) -> Vec<i64> {
+    let x: Vec<i64> = []
+    for _ in net.rank { x.push(0) }
+    for layer in net.layers {
+        let at: i64 = 0
+        for v in layer { x[v] = at + net.across[v] / 2; at += net.across[v] + BESIDE }
+        for v in layer { x[v] = x[v] - at / 2 }
+    }
+    for round in 0..ROUNDS * 2 {
+        for k in 0..net.layers.len() {
+            let r = if round % 2 == 0 { k } else { net.layers.len() - 1 - k }
+            let want: Vec<i64> = []
+            for v in net.layers[r] {
+                let sum: i64 = 0
+                let weight: i64 = 0
+                let near: Vec<Piece> = []
+                // The last rounds look both ways, which centers an item between its neighbours.
+                let both = round + 4 >= ROUNDS * 2
+                if both || round % 2 == 0 { for u in net.up[v] { near.push(u.clone()) } }
+                if both || round % 2 == 1 { for u in net.down[v] { near.push(u.clone()) } }
+                for u in near {
+                    let w: i64 = if u.to >= net.real && v >= net.real { 8 } else if u.to >= net.real || v >= net.real { 2 } else { 1 }
+                    sum += (x[u.to] + u.there - u.here) * w
+                    weight += w
+                }
+                want.push(if weight > 0 { sum / weight } else { x[v] })
+            }
+            apart(net, r, want, mut x)
+        }
+    }
+    straighten(net, mut x)
+    x
+}
+
+/// Averages leave lines slightly slanted. Here an item with one way on stands exactly over its end, from the last
+/// layer up, and then an item where a line ends stands exactly under its start.
+priv fn straighten(net: Net, mut x: Vec<i64>) {
+    for k in 0..net.layers.len() {
+        let r = net.layers.len() - 1 - k
+        let want: Vec<i64> = []
+        for v in net.layers[r] {
+            let one = net.down[v].len() == 1 && (v < net.real || alone(net, net.down[v][0]))
+            want.push(if one { x[net.down[v][0].to] + net.down[v][0].there - net.down[v][0].here } else { x[v] })
+        }
+        apart(net, r, want, mut x)
+    }
+    for r in 0..net.layers.len() {
+        let want: Vec<i64> = []
+        for v in net.layers[r] {
+            let one = net.up[v].len() == 1 && net.down[v].len() == 0
+            want.push(if one { x[net.up[v][0].to] + net.up[v][0].there - net.up[v][0].here } else { x[v] })
+        }
+        apart(net, r, want, mut x)
+    }
+}
+
+/// Whether nothing else from above leads to the lower end of a piece.
+priv fn alone(net: Net, link: Piece) -> bool {
+    let count: u64 = 0
+    for u in net.up[link.to] { if u.here == link.there { count += 1 } }
+    count == 1
+}
+
+/// Moves a layer as close to `want` as its order and the space between items allow.
+priv fn apart(net: Net, r: u64, want: Vec<i64>, mut x: Vec<i64>) {
+    let count = net.layers[r].len()
+    // The distance from each item to the one before it.
+    let room: Vec<i64> = [0]
+    for i in 1..count {
+        let a = net.across[net.layers[r][i - 1]]
+        let b = net.across[net.layers[r][i]]
+        // In two rows a label only has to clear the line of the next one.
+        room.push(if net.split[r] { std.num.max(a, b) / 2 + 10 } else { (a + b) / 2 + BESIDE })
+    }
+    let right: Vec<i64> = want.clone()
+    let left: Vec<i64> = want.clone()
+    for i in 1..count { right[i] = std.num.max(right[i], right[i - 1] + room[i]) }
+    for k in 1..count {
+        let i = count - 1 - k
+        left[i] = std.num.min(left[i], left[i + 1] - room[i + 1])
+    }
+    // Both keep the distances, so the middle between them does too.
+    for i in 0..count { x[net.layers[r][i]] = (right[i] + left[i]) / 2 }
+}

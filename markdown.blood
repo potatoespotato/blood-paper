@@ -1,0 +1,127 @@
+namespace paper
+
+const FEED: u64 = 16_384
+
+/// Renders Markdown into parts. Each part holds whole top-level blocks, so parts can be shown one by one.
+pub fn render_md(text: str, own: Vec<OwnWord>) -> Vec<str> {
+    let body = strip_frontmatter(text)
+    let bytes = std.bytes.of_str(body)
+    let r = md.Renderer.html(md.Options.plain())
+    let parts: Vec<str> = []
+    let known = Fences { labels: [], grammars: [], own: own.clone() }
+    let out = md.Out.new(0)
+    // The first pass only collects link definitions; without it one early reference would hold back the rest.
+    let point = md.begin_index(mut r)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + FEED, bytes.len())
+        r.feed(bytes[at..end], mut out)
+        at = end
+    }
+    md.rewind(mut r, move point)
+    out.clear()
+    at = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + FEED, bytes.len())
+        r.feed(bytes[at..end], mut out)
+        at = end
+        if out.view_of().len() > 0 {
+            parts.push(color_fences(std.text.from_utf8_lossy(out.view_of()), mut known))
+            out.clear()
+        }
+    }
+    r.finish_into(mut out)
+    if out.view_of().len() > 0 || parts.len() == 0 { parts.push(color_fences(std.text.from_utf8_lossy(out.view_of()), mut known)) }
+    parts
+}
+
+priv fn strip_frontmatter(text: str) -> str {
+    if !text.starts_with("---\n") { return text.clone() }
+    let end = text.find_from("\n---\n", 3) ?? return text.clone()
+    text[end + 5..text.len()].clone()
+}
+
+const FENCE: str = "<pre><code class=\"language-"
+
+/// The grammars of the fences so far, by label.
+pub struct Fences { pub labels: Vec<str>, pub grammars: Vec<Grammar>, pub own: Vec<OwnWord> }
+
+priv fn Fences.index(mut f: Fences, label: str) -> u64 {
+    for i in 0..f.labels.len() { if f.labels[i] == label { return i } }
+    f.labels.push(label.clone())
+    f.grammars.push(Grammar.new(lang_of_fence(label), f.own))
+    f.labels.len() - 1
+}
+
+/// Colors fenced code. The renderer escapes raw HTML, so this marker only comes from a real fence.
+pub fn color_fences(html: str, mut known: Fences) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let at: u64 = 0
+    while at < html.len() {
+        let open = html.find_from(FENCE, at) ?? break
+        let name = open + FENCE.len()
+        let quote = html.find_from("\">", name) ?? break
+        let end = html.find_from("</code></pre>", quote) ?? break
+        if html[name..quote] == "mermaid" {
+            out.push_str(html[at..open])
+            push_diagram(mut out, html[quote + 2..end].clone())
+            at = end + 13
+            continue
+        }
+        let which = known.index(html[name..quote].clone())
+        let lang = known.grammars[which].lang.clone()
+        out.push_str(html[at..open])
+        out.push_str("<pre><code data-lang=\"${lang.id}\">")
+        if lang.engine == .Plain {
+            out.push_str(html[quote + 2..end])
+        } else {
+            let lx = lx_start(lang)
+            let spans: Vec<syntax.Span> = []
+            let tokens: Vec<Token> = []
+            let code = unescape(move html[quote + 2..end].clone())
+            for line in code.lines() {
+                let cut = shown(line)
+                lex(mut lx, known.grammars[which], cut, mut spans, mut tokens)
+                push_line(mut out, cut, tokens, [])
+                out.push_str("\n")
+            }
+        }
+        out.push_str("</code></pre>")
+        at = end + 13
+    }
+    out.push_str(html[at..html.len()])
+    out.to_str() ?? html.clone()
+}
+
+/// A file that is one diagram.
+pub fn render_diagram(text: str) -> str {
+    let code = std.bytes.Bytes.with_capacity(text.len())
+    push_escaped(mut code, std.bytes.of_str(text))
+    let out = std.bytes.Bytes.with_capacity(text.len() * 4)
+    push_diagram(mut out, code.to_str() ?? "")
+    out.to_str() ?? ""
+}
+
+/// A diagram as data for the browser to draw, or its text when it cannot be drawn. `code` is escaped HTML.
+priv fn push_diagram(mut out: std.bytes.Bytes, code: str) {
+    let why = ""
+    try {
+        let d = read_diagram(unescape(move code.clone()))?
+        if place(mut d) {
+            out.push_str("<div class=\"diagram\" data-diagram=\"")
+            push_escaped(mut out, std.bytes.of_str(std.json.encode(d)))
+            out.push_str("\"><pre><code>$code</code></pre></div>")
+            return
+        }
+        why = "схема слишком запутанная"
+    } catch {
+        Unread { line, word } => why = if line > 0 { "не разобрана строка $line" } else if word.len() == 0 { "схема пустая" } else { "тип «$word» пока не рисуется" },
+    }
+    out.push_str("<div class=\"diagram\"><p class=\"diagram-note\">")
+    push_escaped(mut out, std.bytes.of_str(why))
+    out.push_str("</p><pre><code>$code</code></pre></div>")
+}
+
+priv fn unescape(move s: str) -> str {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}

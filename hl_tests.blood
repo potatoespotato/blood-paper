@@ -1,0 +1,52 @@
+namespace paper
+
+fn html(lang: str, src: str) -> str { html_with(lang, src, []) }
+
+fn html_with(lang: str, src: str, own: Vec<OwnWord>) -> str {
+    let l = lang_by_id(lang) ?? no_lang()
+    let g = Grammar.new(l, own)
+    let lx = lx_start(l)
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let out = std.bytes.Bytes.new()
+    for line in src.lines() {
+        lex(mut lx, g, line, mut spans, mut tokens)
+        push_line(mut out, line, tokens, [])
+        out.push_str("\n")
+    }
+    out.to_str() ?? "not UTF-8"
+}
+
+test "async and await are their own group" {
+    let got = html("python", "async def f():\n    await g()")
+    assert got.contains("<span class=\"t-keyword t-keyword-async\">async</span>")
+    assert got.contains("<span class=\"t-keyword t-keyword-async\">await</span>")
+    assert got.contains("<span class=\"t-keyword t-keyword-declaration\">def</span>")
+}
+
+test "a multi-line string keeps its color" {
+    let got = html("python", "x = \"\"\"a\nif b\n\"\"\"")
+    assert got.contains("<span class=\"t-string\">if b</span>")
+}
+
+test "table languages" {
+    assert html("go", "/* a\nfunc */ func f() {").contains("t-keyword-declaration\">func</span>")
+    assert html("yaml", "name: \"x\" # note").contains("<span class=\"t-property\">name</span>")
+    assert html("yaml", "name: \"x\" # note").contains("<span class=\"t-comment\"># note</span>")
+    assert html("markup", "<a href=\"x\">").contains("<span class=\"t-keyword\">a</span>")
+}
+
+test "html is escaped and hits are marked across tokens" {
+    let out = std.bytes.Bytes.new()
+    push_line(mut out, "a<b>", [Token { start: 1, end: 3, group: "string" }], [Hit { start: 2, end: 4 }])
+    assert out.to_str()? == "a<span class=\"t-string\">&lt;<mark>b</mark></span><mark>&gt;</mark>"
+}
+
+test "folding keeps offsets" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("Привет ЁЖ, РЯД A")
+    let before = b.len()
+    fold(mut b)
+    assert b.len() == before
+    assert b.to_str()? == "привет ёж, ряд a"
+}

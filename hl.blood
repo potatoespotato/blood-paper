@@ -1,0 +1,663 @@
+namespace paper
+
+/// Lexer state at the start of a line. Copyable, so it doubles as a checkpoint.
+@derive(Copy)
+pub enum Lx {
+    Plain,
+    Rich { lexer: syntax.Lexer },
+    Table { mode: Mode },
+    Markup { m: MarkupState },
+    Docker { d: DockerState },
+    Recipes { r: RecipeState },
+}
+
+@derive(Copy, Eq)
+pub enum Mode { Normal, Comment, Tag, RawString }
+
+/// What the text after a tag is, when it is not markup.
+@derive(Copy, Eq)
+pub enum Body { None, Script, Style }
+
+/// `opening` is what will follow the tag being read, `body` what the lexer is inside of now.
+@derive(Copy)
+pub struct MarkupState { mode: Mode, opening: Body, body: Body, script: syntax.Lexer, style: Mode }
+
+/// `shell` colors what follows RUN. `open` means the line before ended in a backslash, and `run` that it
+/// belongs to such a command. `heredoc` is the packed end word of the here-document around the line, or 0.
+@derive(Copy)
+pub struct DockerState { shell: syntax.Lexer, run: bool, open: bool, heredoc: u64 }
+
+/// Makefiles and justfiles. `code` colors recipe lines in the language `inside`, an index of `Grammar.inner`; it goes on to the next line when `joined` (a backslash)
+/// or `script` (the recipe begins with `#!`). `head` means the line before was not part of a recipe, and `open`
+/// that it ended in a backslash.
+@derive(Copy)
+pub struct RecipeState { code: syntax.Lexer, inside: u64, joined: bool, script: bool, head: bool, open: bool }
+
+pub struct Token { pub start: u64, pub end: u64, pub group: str }
+
+
+
+pub fn lx_start(lang: Lang) -> Lx {
+    match lang.engine {
+        .Plain => .Plain,
+        .Rich => .Rich { lexer: syntax.start(lang.id) },
+        .Table => .Table { mode: .Normal },
+        .Markup => .Markup { m: MarkupState { mode: .Normal, opening: .None, body: .None, script: syntax.start("typescript"), style: .Normal } },
+        .Make | .Just => .Recipes { r: RecipeState { code: syntax.start("shell"), inside: 0, joined: false, script: false, head: true, open: false } },
+        .Docker => .Docker { d: DockerState { shell: syntax.start("shell"), run: false, open: false, heredoc: 0 } },
+    }
+}
+
+priv fn tone_group(tone: syntax.Tone) -> str {
+    match tone {
+        .Plain | .Space => "",
+        .Keyword => "keyword",
+        .StringLit => "string",
+        .Comment => "comment",
+        .Number => "number",
+        .Type => "type",
+        .Function => "function",
+        .Property => "property",
+        .Parameter => "parameter",
+        .Variable => "variable",
+        .Constant => "constant",
+        .Operator => "operator",
+        .Punctuation => "punctuation",
+        .Addition => "added",
+        .Deletion => "deleted",
+        .Info => "info",
+    }
+}
+
+/// Lexes one line, moving `lx` to the state at the start of the next. Tokens without a group are left out.
+pub fn lex(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    out.clear()
+    match lx {
+        .Plain => (),
+        .Rich { lexer } => {
+            let l = lexer
+            lex_rich(mut l, g, line, 0, line.len(), mut spans, mut out)
+            lx = .Rich { lexer: l }
+        },
+        .Table { mode } => {
+            let m = mode
+            lex_table(g, line, mut m, mut out)
+            lx = .Table { mode: m }
+        },
+        .Markup { m } => {
+            let s = m
+            lex_markup(g, line, mut s, mut spans, mut out)
+            lx = .Markup { m: s }
+        },
+        .Recipes { r } => {
+            let s = r
+            lex_recipes(g, line, mut s, mut spans, mut out)
+            lx = .Recipes { r: s }
+        },
+        .Docker { d } => {
+            let s = d
+            lex_docker(g, line, mut s, mut spans, mut out)
+            lx = .Docker { d: s }
+        },
+    }
+}
+
+/// Lexes `from..to` of `line` with the `syntax` package.
+priv fn lex_rich(mut l: syntax.Lexer, g: Grammar, line: str, from: u64, to: u64, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    spans.clear()
+    let part = line[from..to]
+    syntax.lex_line(mut l, part, mut spans)
+    for s in spans {
+        let group = tone_group(s.tone)
+        // The shell lexer calls every bare word a variable; only `$name` is one.
+        if s.tone is .Variable && s.end > s.start && part.byte(s.start) == '$' { group = "variable.reference" }
+        let keyword = s.tone is .Keyword
+        let name = match s.tone { .Plain | .Type | .Function | .Property | .Parameter | .Variable | .Constant => true, _ => false }
+        if keyword || (g.own && name) {
+            if g.words.lookup_str(part[s.start..s.end]) is .Some(e) { if keyword || e.own { group = e.group.clone() } }
+        }
+        put(mut out, from + s.start, from + s.end, group)
+    }
+}
+
+/// Moves `lx` over one line without producing tokens for the caller.
+pub fn lex_skip(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut scratch: Vec<Token>) {
+    match lx {
+        .Plain => (),
+        .Rich { lexer } => {
+            let l = lexer
+            spans.clear()
+            syntax.lex_line(mut l, line, mut spans)
+            lx = .Rich { lexer: l }
+        },
+        .Table { .. } | .Markup { .. } | .Docker { .. } | .Recipes { .. } => lex(mut lx, g, line, mut spans, mut scratch),
+    }
+}
+
+priv fn is_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128
+}
+
+priv fn is_number(word: str) -> bool {
+    for i in 0..word.len() { if !is_digit(word.byte(i)) { return false } }
+    word.len() > 0
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// Where the quoted string that opens at `at` ends.
+priv fn string_end(line: str, at: u64) -> u64 {
+    let q = line.byte(at)
+    let i = at + 1
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' && q != '`' { i += 2 } else {
+            i += 1
+            if b == q { return i }
+        }
+    }
+    line.len()
+}
+
+/// Just past `closer` when the line holds it, going back to normal mode; the line's end otherwise.
+priv fn close_at(line: str, at: u64, closer: str, mut mode: Mode) -> u64 {
+    let found = line.find_from(closer, at) ?? return line.len()
+    mode = .Normal
+    found + closer.len()
+}
+
+priv fn put(mut out: Vec<Token>, start: u64, end: u64, group: str) {
+    if end > start && group.len() > 0 { out.push(Token { start, end, group: group.clone() }) }
+}
+
+priv fn has(set: str, b: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == b { return true } }
+    false
+}
+
+/// Whether `what`, when there is any, stands at `at`.
+priv fn stands(line: str, at: u64, what: str) -> bool {
+    let n = what.len()
+    if n == 0 || at + n > line.len() { return false }
+    for i in 0..n { if line.byte(at + i) != what.byte(i) { return false } }
+    true
+}
+
+priv fn starts_comment(lang: Lang, line: str, i: u64) -> bool {
+    let b = line.byte(i)
+    if b == '#' && i > 0 && line.byte(i - 1) > ' ' { return false }
+    let list = lang.comment
+    let from: u64 = 0
+    while from < list.len() {
+        let end = list.find_from(" ", from) ?? list.len()
+        if b == list.byte(from) && stands(line, i, list[from..end]) { return true }
+        from = end + 1
+    }
+    false
+}
+
+priv fn lex_table(g: Grammar, line: str, mut mode: Mode, mut out: Vec<Token>) {
+    let lang = g.lang
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        if mode == .Comment {
+            let end = close_at(line, i, lang.block_close, mut mode)
+            put(mut out, i, end, "comment")
+            i = end
+            continue
+        }
+        if mode == .RawString {
+            let end = close_at(line, i, if lang.raw_close.len() > 0 { lang.raw_close } else { lang.raw_quote }, mut mode)
+            put(mut out, i, end, "string")
+            i = end
+            continue
+        }
+        let b = line.byte(i)
+        let next: u8 = if i + 1 < n { line.byte(i + 1) } else { 0 }
+        if stands(line, i, lang.block_open) {
+            mode = .Comment
+            put(mut out, i, i + lang.block_open.len(), "comment")
+            i += lang.block_open.len()
+            continue
+        }
+        if starts_comment(lang, line, i) {
+            put(mut out, i, n, if stands(line, i, lang.note) { "info" } else { "comment" })
+            return
+        }
+        if stands(line, i, lang.line_string) {
+            put(mut out, i, n, "string")
+            return
+        }
+        if stands(line, i, lang.raw_quote) {
+            mode = .RawString
+            put(mut out, i, i + lang.raw_quote.len(), "string")
+            i += lang.raw_quote.len()
+            continue
+        }
+        if has(lang.quotes, b) && (b != '\'' || i == 0 || !is_word(line.byte(i - 1))) {
+            let end = string_end(line, i)
+            if lang.placeholders { put_message(line, i, end, mut out) } else { put(mut out, i, end, if is_key(lang, line, end) { "property" } else { "string" }) }
+            i = end
+            continue
+        }
+        if lang.sections && b == '[' && line[0..i].trim().len() == 0 {
+            put(mut out, i, n, "type")
+            return
+        }
+        if is_digit(b) || (lang.hash_numbers && b == '#' && is_word(next)) {
+            let end = i + 1
+            while end < n && (is_word(line.byte(end)) || line.byte(end) == '.' || line.byte(end) == '%') { end += 1 }
+            put(mut out, i, end, "number")
+            i = end
+            continue
+        }
+        if is_word(b) || has(lang.word_start, b) {
+            let end = i + 1
+            while end < n && (is_word(line.byte(end)) || has(lang.inside_word, line.byte(end))) { end += 1 }
+            put(mut out, i, end, word_group(g, line, i, end))
+            i = end
+            continue
+        }
+        if b > ' ' && b < 128 { put(mut out, i, i + 1, "punctuation") }
+        i += 1
+    }
+}
+
+/// Whether what ended at `at` is a key: the language's key mark follows it.
+priv fn is_key(lang: Lang, line: str, at: u64) -> bool {
+    let i = at
+    while i < line.len() && line.byte(i) == ' ' { i += 1 }
+    if !stands(line, i, lang.key_mark) { return false }
+    if line.byte(i) == '=' && i + 1 < line.len() && line.byte(i + 1) == '=' { return false }
+    !lang.key_space || i + 1 == line.len() || line.byte(i + 1) <= ' '
+}
+
+priv fn word_group(g: Grammar, line: str, start: u64, end: u64) -> str {
+    let word = line[start..end].clone()
+    if g.lang.any_case { word = std.text.ascii_lower_str(word.clone()) }
+    let known = g.words.lookup_str(word)
+    if known is .Some(e) { if e.own { return e.group.clone() } }
+    let first = line.byte(start)
+    if first == '@' { return "keyword" }
+    if first == '$' { return "variable.reference" }
+    if is_key(g.lang, line, end) { return "property" }
+    if known is .Some(e) { return e.group.clone() }
+    if g.lang.key_mark.len() > 0 { return g.lang.plain.clone() }
+    if end < line.len() && line.byte(end) == '(' { return "function" }
+    if first >= 'A' && first <= 'Z' { return "type" }
+    ""
+}
+
+/// The last eight bytes of a word as a number: lexer state cannot hold text.
+priv fn packed(word: str) -> u64 {
+    let v: u64 = 0
+    for i in 0..word.len() { v = (v % 72_057_594_037_927_936) * 256 + word.byte(i).to_u64() }
+    v
+}
+
+/// The end word of a here-document that opens on `line` at or after `from`, packed, or 0.
+priv fn heredoc_of(line: str, from: u64) -> u64 {
+    let at = (line.find_from("<<", from) ?? return 0) + 2
+    if at < line.len() && line.byte(at) == '-' { at += 1 }
+    if at < line.len() && (line.byte(at) == '"' || line.byte(at) == '\'') { at += 1 }
+    let end = at
+    while end < line.len() && is_word(line.byte(end)) { end += 1 }
+    if end == at || is_digit(line.byte(at)) { 0 } else { packed(line[at..end]) }
+}
+
+priv fn lex_docker(g: Grammar, line: str, mut s: DockerState, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    let lang = g.lang
+    let n = line.len()
+    let text = line.trim()
+    if s.heredoc != 0 {
+        if packed(text) == s.heredoc { s.heredoc = 0; put(mut out, 0, n, "info") } else if s.run { lex_rich(mut s.shell, g.inner[0], line, 0, n, mut spans, mut out) }
+        return
+    }
+    let at: u64 = 0
+    while at < n && line.byte(at) <= ' ' { at += 1 }
+    // Comments and blank lines may stand inside a command that continues.
+    if at == n { return }
+    if line.byte(at) == '#' { put(mut out, at, n, "comment"); return }
+    if !s.open {
+        s.run = false
+        s.shell = syntax.start("shell")
+        // ONBUILD is followed by another instruction.
+        while at < n {
+            let end = at
+            while end < n && is_word(line.byte(end)) { end += 1 }
+            let word = std.text.ascii_lower_str(line[at..end].clone())
+            if !in_list(lang.words, word) { break }
+            put(mut out, at, end, "keyword")
+            s.run = in_list("run cmd entrypoint shell", word)
+            at = end
+            while at < n && line.byte(at) <= ' ' { at += 1 }
+            if word != "onbuild" { break }
+        }
+    }
+    s.open = text.ends_with("\\")
+    s.heredoc = heredoc_of(line, at)
+    if s.run {
+        // Options such as --mount belong to Docker, the rest to the shell.
+        while at < n && line[at..n].starts_with("--") {
+            let end = at
+            while end < n && line.byte(end) > ' ' { end += 1 }
+            put(mut out, at, end, "parameter")
+            at = end
+            while at < n && line.byte(at) <= ' ' { at += 1 }
+        }
+        if at < n { lex_rich(mut s.shell, g.inner[0], line, at, n, mut spans, mut out) }
+        return
+    }
+    while at < n {
+        let b = line.byte(at)
+        let end = at + 1
+        if b == '"' || b == '\'' {
+            end = string_end(line, at)
+            put(mut out, at, end, "string")
+        } else if b == '$' {
+            if end < n && line.byte(end) == '{' {
+                end = (line.find_from("}", end) ?? (n - 1)) + 1
+            } else {
+                while end < n && is_word(line.byte(end)) { end += 1 }
+            }
+            put(mut out, at, end, "variable.reference")
+        } else if is_word(b) || b == '-' {
+            while end < n && (is_word(line.byte(end)) || has("-./:@", line.byte(end))) { end += 1 }
+            let word = line[at..end].clone()
+            let apart = at == 0 || line.byte(at - 1) <= ' '
+            let group = if word.starts_with("--") { "parameter" }
+                else if apart && in_list("AS as CMD NONE", word) { "keyword" }
+                else if apart && end < n && line.byte(end) == '=' { "property" }
+                else if apart && is_number(word) { "number" }
+                else { "" }
+            put(mut out, at, end, g.own_or(word, group))
+        } else if b == '=' || b == '\\' {
+            put(mut out, at, end, "operator")
+        } else if has("[]{},", b) {
+            put(mut out, at, end, "punctuation")
+        }
+        at = end
+    }
+}
+
+priv fn lex_markup(g: Grammar, line: str, mut m: MarkupState, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        if m.body != .None {
+            let low = std.text.ascii_lower_str(line.clone())
+            let end = low.find_from(if m.body == .Script { "</script" } else { "</style" }, i) ?? n
+            if m.body == .Script { lex_rich(mut m.script, g.inner[0], line, i, end, mut spans, mut out) } else { lex_style(g.inner[1], line, i, end, mut m.style, mut out) }
+            if end == n { return }
+            m.body = .None
+            m.script = syntax.start("typescript")
+            m.style = .Normal
+            i = end
+        }
+        if m.mode == .Comment {
+            let end = close_at(line, i, "-->", mut m.mode)
+            put(mut out, i, end, "comment")
+            i = end
+            continue
+        }
+        if m.mode == .Tag {
+            let b = line.byte(i)
+            if b == '>' {
+                put(mut out, i, i + 1, "punctuation")
+                m.mode = .Normal
+                // `<script src="x" />` has no body.
+                if i == 0 || line.byte(i - 1) != '/' { m.body = m.opening }
+                m.opening = .None
+                i += 1
+            } else if b == '"' || b == '\'' {
+                let end = string_end(line, i)
+                put(mut out, i, end, "string")
+                i = end
+            } else if is_word(b) || b == ':' || b == '@' {
+                let end = i + 1
+                while end < n && (is_word(line.byte(end)) || line.byte(end) == '-' || line.byte(end) == ':') { end += 1 }
+                put(mut out, i, end, g.own_or(line[i..end], "property"))
+                i = end
+            } else {
+                i += 1
+            }
+            continue
+        }
+        let lt = line.find_from("<", i) ?? return
+        if stands(line, lt, "<!--") {
+            m.mode = .Comment
+            i = lt
+            continue
+        }
+        let name = lt + 1
+        while name < n && (line.byte(name) == '/' || line.byte(name) == '!' || line.byte(name) == '?') { name += 1 }
+        let end = name
+        while end < n && (is_word(line.byte(end)) || line.byte(end) == '-' || line.byte(end) == ':') { end += 1 }
+        if end > name {
+            put(mut out, lt, name, "punctuation")
+            put(mut out, name, end, g.own_or(line[name..end], "keyword"))
+            m.mode = .Tag
+            let tag = std.text.ascii_lower_str(line[name..end].clone())
+            m.opening = if name > lt + 1 { .None } else if tag == "script" { .Script } else if tag == "style" { .Style } else { .None }
+        }
+        i = if end > lt { end } else { lt + 1 }
+    }
+}
+
+priv fn lex_style(g: Grammar, line: str, from: u64, to: u64, mut mode: Mode, mut out: Vec<Token>) {
+    let part: Vec<Token> = []
+    lex_table(g, line[from..to].clone(), mut mode, mut part)
+    for t in part { put(mut out, from + t.start, from + t.end, t.group) }
+}
+
+/// A string of a translation, with its placeholders apart.
+priv fn put_message(line: str, start: u64, end: u64, mut out: Vec<Token>) {
+    let from = start
+    let i = start
+    while i < end {
+        let b = line.byte(i)
+        let stop = if b == '%' { format_end(line, i, end) } else if b == '{' { brace_end(line, i, end) } else { i }
+        if stop > i {
+            put(mut out, from, i, "string")
+            put(mut out, i, stop, "variable.reference")
+            from = stop
+            i = stop
+        } else {
+            i += 1
+        }
+    }
+    put(mut out, from, end, "string")
+}
+
+/// Past `%s`, `%-5.2f` or `%(name)s` at `at`, or `at` itself.
+priv fn format_end(line: str, at: u64, end: u64) -> u64 {
+    let i = at + 1
+    if i < end && line.byte(i) == '(' { i = (line.find_from(")", i) ?? return at) + 1 }
+    while i < end && (is_digit(line.byte(i)) || has("-+.#", line.byte(i))) { i += 1 }
+    if i < end && has("sdifgeuxXcr%", line.byte(i)) { i + 1 } else { at }
+}
+
+/// Past `{name}` or `{0}` at `at`, or `at` itself.
+priv fn brace_end(line: str, at: u64, end: u64) -> u64 {
+    let i = at + 1
+    while i < end && (is_word(line.byte(i)) || line.byte(i) == '.') { i += 1 }
+    if i < end && line.byte(i) == '}' { i + 1 } else { at }
+}
+
+priv fn skip_space(line: str, at: u64) -> u64 {
+    let i = at
+    while i < line.len() && line.byte(i) <= ' ' { i += 1 }
+    i
+}
+
+priv fn lex_recipes(g: Grammar, line: str, mut s: RecipeState, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    let lang = g.lang
+    let just = lang.engine == .Just
+    let n = line.len()
+    let at = skip_space(line, 0)
+    let ends_open = line.trim().ends_with("\\")
+    if s.open {
+        lex_make_text(g, line, at, n, "", just, mut out)
+        s.open = ends_open
+        return
+    }
+    if at == n { return }
+    if line.byte(0) == '\t' || (just && line.byte(0) == ' ') || s.joined {
+        lex_recipe_line(g, just, line, at, mut s, mut spans, mut out)
+        s.head = false
+        return
+    }
+    s.head = true
+    s.script = false
+    s.joined = false
+    s.open = ends_open
+    if line.byte(at) == '#' { put(mut out, at, n, "comment"); return }
+    if just && line.byte(at) == '[' { put(mut out, at, n, "type"); return }
+
+    while at < n {
+        let end = at
+        while end < n && (is_word(line.byte(end)) || line.byte(end) == '-') { end += 1 }
+        let next = skip_space(line, end)
+        // `export:` is a rule with an unlucky name.
+        if !in_list(lang.words, line[at..end]) || (stands(line, next, ":") && !stands(line, next, ":=")) { break }
+        put(mut out, at, end, "keyword")
+        at = next
+    }
+    let (mark, len) = split_rule(line, at, just)
+    let assigns = len > 0 && line.byte(mark + len - 1) == '='
+    if len == 0 {
+        lex_make_text(g, line, at, n, "", just, mut out)
+        return
+    }
+    if just && !assigns {
+        // The recipe's name, then its parameters.
+        let end = at + 1
+        while end < mark && line.byte(end) > ' ' { end += 1 }
+        put(mut out, at, end, "function")
+        lex_make_text(g, line, end, mark, "parameter", just, mut out)
+    } else {
+        lex_make_text(g, line, at, mark, if assigns { "property" } else { "function" }, just, mut out)
+    }
+    put(mut out, mark, mark + len, if assigns { "operator" } else { "punctuation" })
+    lex_make_text(g, line, mark + len, n, "", just, mut out)
+}
+
+/// Where the first `:` or assignment stands outside brackets and how long it is; length 0 when there is none.
+priv fn split_rule(line: str, from: u64, just: bool) -> (u64, u64) {
+    let n = line.len()
+    let depth: u64 = 0
+    let i = from
+    while i < n {
+        let b = line.byte(i)
+        if just && has("\"'`", b) { i = string_end(line, i); continue }
+        if b == '#' && i > 0 && line.byte(i - 1) <= ' ' { break }
+        if b == '(' || b == '{' { depth += 1 }
+        if (b == ')' || b == '}') && depth > 0 { depth -= 1 }
+        if depth == 0 {
+            if b == ':' {
+                let end = i
+                while end < n && line.byte(end) == ':' { end += 1 }
+                if end < n && line.byte(end) == '=' { end += 1 }
+                return (i, end - i)
+            }
+            if !just && b == '=' { return (i, 1) }
+            if !just && has("?+!", b) && i + 1 < n && line.byte(i + 1) == '=' { return (i, 2) }
+        }
+        i += 1
+    }
+    (n, 0)
+}
+
+/// Text outside recipes. Words get `group`.
+priv fn lex_make_text(g: Grammar, line: str, from: u64, to: u64, group: str, just: bool, mut out: Vec<Token>) {
+    let i = from
+    while i < to {
+        let b = line.byte(i)
+        let end = i + 1
+        if b == '#' && (i == 0 || line.byte(i - 1) <= ' ') { put(mut out, i, to, "comment"); return }
+        if just && has("\"'`", b) {
+            end = std.num.min(string_end(line, i), to)
+            put(mut out, i, end, "string")
+        } else if !just && b == '$' {
+            end = std.num.min(reference_end(line, i), to)
+            put(mut out, i, end, "variable.reference")
+        } else if is_word(b) || (!just && has(".%/-*", b)) {
+            while end < to && (is_word(line.byte(end)) || line.byte(end) == '-' || (!just && has(".%/*", line.byte(end)))) { end += 1 }
+            let word = line[i..end].clone()
+            let own = if just && (word == "if" || word == "else") { "keyword.control" }
+                else if just && end < to && line.byte(end) == '(' { "function" }
+                else { group.clone() }
+            put(mut out, i, end, g.own_or(word, own))
+        } else if b == '\\' || b == '=' || b == '+' {
+            put(mut out, i, end, "operator")
+        } else if has("(){}[],:", b) {
+            put(mut out, i, end, "punctuation")
+        }
+        i = end
+    }
+}
+
+/// Past `$(name args)`, `${name}`, `$@` or `$$` at `at`.
+priv fn reference_end(line: str, at: u64) -> u64 {
+    let n = line.len()
+    if at + 1 >= n { return n }
+    let open = line.byte(at + 1)
+    if open != '(' && open != '{' { return if open < 128 { at + 2 } else { at + 1 } }
+    let close: u8 = if open == '(' { ')' } else { '}' }
+    let depth: u64 = 0
+    for i in at + 1..n {
+        if line.byte(i) == open { depth += 1 }
+        if line.byte(i) == close { depth -= 1; if depth == 0 { return i + 1 } }
+    }
+    n
+}
+
+priv fn lex_recipe_line(g: Grammar, just: bool, line: str, from: u64, mut s: RecipeState, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
+    let n = line.len()
+    let at = from
+    if just && s.head && stands(line, at, "#!") {
+        s.script = true
+        s.inside = if line.contains("python") { 1 } else if line.contains("node") || line.contains("bun") || line.contains("deno") { 2 } else { 0 }
+        s.code = syntax.start(g.inner[s.inside].lang.id)
+        put(mut out, at, n, "comment")
+        return
+    }
+    if !s.script && !s.joined {
+        s.code = syntax.start("shell")
+        s.inside = 0
+        // `@` hides the command, `-` ignores its failure.
+        let first = at
+        while at < n && has("@-+", line.byte(at)) { at += 1 }
+        put(mut out, first, at, "operator")
+    }
+    s.joined = !s.script && line.ends_with("\\")
+
+    // What make or just fills in is found first; the tokens of the command go around it, strings included.
+    let found: Vec<Token> = []
+    let i = at
+    while i < n {
+        let end = i
+        if just && stands(line, i, "{{") { end = (line.find_from("}}", i) ?? (n - 2)) + 2 }
+        if !just && line.byte(i) == '$' {
+            end = reference_end(line, i)
+            // `$$` leaves one `$` for the shell.
+            if stands(line, i, "$$$$") { i = end; continue }
+        }
+        if end > i { put(mut found, i, end, "variable.reference"); i = end } else { i += 1 }
+    }
+    let code: Vec<Token> = []
+    lex_rich(mut s.code, g.inner[s.inside], line, at, n, mut spans, mut code)
+    let k: u64 = 0
+    for t in code {
+        let start = t.start
+        while k < found.len() && found[k].start < t.end {
+            put(mut out, start, found[k].start, t.group)
+            put(mut out, std.num.max(start, found[k].start), found[k].end, found[k].group)
+            start = std.num.max(start, found[k].end)
+            k += 1
+        }
+        put(mut out, start, t.end, t.group)
+    }
+    while k < found.len() { put(mut out, found[k].start, found[k].end, found[k].group); k += 1 }
+}

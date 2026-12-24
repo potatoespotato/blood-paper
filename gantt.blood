@@ -1,0 +1,394 @@
+/// Gantt charts. Times are seconds since 1970, without zones: the chart shows what the file says.
+namespace paper
+
+const DAY: i64 = 86400
+
+priv struct Task {
+    at: u64, name: str, id: str, done: bool, active: bool, crit: bool, milestone: bool, line: bool, section: u64,
+    start: str, end: str, from: i64, to: i64, started: bool, ended: bool,
+}
+
+/// `YYYY-MM-DD` of a day counted from 1970.
+priv fn day_text(day: i64) -> str {
+    if day < -350000 || day > 2900000 { return "1970-01-01" }
+    std.time.format_date(std.time.civil_from_days(day))
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// The day of a date, or None when there is no such date.
+priv fn day_of(year: i64, month: i64, day: i64) -> Option<i64> {
+    if year < 1000 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 { return .None }
+    let date = std.time.parse_date("$year-${two(month)}-${two(day)}") ?? return .None
+    .Some(std.time.days_from_civil(date))
+}
+
+/// Reads a time written as `fmt`, such as `DD.MM.YYYY HH:mm`.
+fn read_when(s: str, fmt: str) -> Option<i64> {
+    let year: i64 = 1970
+    let month: i64 = 1
+    let day: i64 = 1
+    let secs: i64 = 0
+    let at: u64 = 0
+    let i: u64 = 0
+    let tokens: Vec<(str, u64)> = [("YYYY", 4), ("YY", 2), ("MM", 2), ("DD", 2), ("HH", 2), ("mm", 2), ("ss", 2), ("SSS", 3), ("M", 2), ("D", 2), ("H", 2)]
+    while i < fmt.len() {
+        let token = ""
+        let most: u64 = 0
+        for (t, n) in tokens { if token.len() == 0 && found(fmt, i, t) { token = t.clone(); most = n } }
+        if token.len() == 0 {
+            if at >= s.len() || s.byte(at) != fmt.byte(i) { return .None }
+            at += 1
+            i += 1
+            continue
+        }
+        let from = at
+        while at < s.len() && at - from < most && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+        let .Some(v) = count_of(s[from..at].clone()) else { return .None }
+        match token {
+            "YYYY" => { if at - from != 4 { return .None }; year = v },
+            "YY" => year = 2000 + v,
+            "MM" | "M" => month = v,
+            "DD" | "D" => day = v,
+            "HH" | "H" => { if v > 24 { return .None }; secs += v * 3600 },
+            "mm" => { if v > 59 { return .None }; secs += v * 60 },
+            "ss" => { if v > 59 { return .None }; secs += v },
+            _ => (),
+        }
+        i += token.len()
+    }
+    if at != s.len() { return .None }
+    let .Some(d) = day_of(year, month, day) else { return .None }
+    .Some(d * DAY + secs)
+}
+
+/// `3d`, `2w`, `1.5h`: the end of something that long from `from`.
+priv fn after_for(from: i64, s: str) -> Option<i64> {
+    let cut: u64 = 0
+    while cut < s.len() && ((s.byte(cut) >= '0' && s.byte(cut) <= '9') || s.byte(cut) == '.') { cut += 1 }
+    let .Some(n) = real_of(s[0..cut].clone()) else { return .None }
+    if n > 100000.0 { return .None }
+    let unit = match s[cut..s.len()].trim() {
+        "ms" => 0.001,
+        "s" => 1.0,
+        "m" => 60.0,
+        "h" => 3600.0,
+        "d" => 86400.0,
+        "w" => 604800.0,
+        "M" => return .Some(add_month(from, n.to_i64())),
+        "y" => return .Some(add_month(from, n.to_i64() * 12)),
+        _ => return .None,
+    }
+    .Some(from + std.f64.round(n * unit).to_i64())
+}
+
+/// The same day `n` months later, or the last one of that month.
+priv fn add_month(at: i64, n: i64) -> i64 {
+    let day = std.i64.div_floor(at, DAY)
+    let text = day_text(day)
+    let months = part_of(text, 0, 4) * 12 + part_of(text, 5, 7) - 1 + n
+    let last = part_of(text, 8, 10)
+    while last > 27 {
+        if day_of(months / 12, months % 12 + 1, last) is .Some(d) { return d * DAY + at - day * DAY }
+        last -= 1
+    }
+    let found_day = if day_of(months / 12, months % 12 + 1, last) is .Some(d) { d } else { day }
+    found_day * DAY + at - day * DAY
+}
+
+priv fn part_of(s: str, from: u64, to: u64) -> i64 {
+    if to > s.len() { return 0 }
+    if count_of(s[from..to].clone()) is .Some(v) { v } else { 0 }
+}
+
+/// Writes a time as `axisFormat` asks. Unknown codes stay as they are.
+priv fn show_when(at: i64, fmt: str) -> str {
+    let day = std.i64.div_floor(at, DAY)
+    let secs = at - day * DAY
+    let text = day_text(day)
+    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let month: str = months[(std.num.max(part_of(text, 5, 7), 1) - 1).to_u64()].clone()
+    let name: str = days[weekday_of(day)].clone()
+    let out = fmt.replace("%Y", text[0..4]).replace("%y", text[2..4]).replace("%m", text[5..7]).replace("%d", text[8..10])
+    out = out.replace("%e", "${part_of(text, 8, 10)}").replace("%H", two(secs / 3600)).replace("%M", two(secs / 60 % 60)).replace("%S", two(secs % 60))
+    out.replace("%b", month).replace("%B", month).replace("%a", name).replace("%A", name)
+}
+
+/// 0 is Sunday.
+priv fn weekday_of(day: i64) -> u64 { std.i64.rem_floor(day + 4, 7).to_u64() }
+
+priv struct Rest { days: Vec<bool>, dates: Vec<i64> }
+
+priv fn rests(r: Rest, day: i64) -> bool {
+    if r.days[weekday_of(day)] { return true }
+    for d in r.dates { if d == day { return true } }
+    false
+}
+
+/// A time that may depend on tasks which have none yet.
+priv enum When { At { v: i64 }, Wait, Bad }
+
+/// The latest end (`ends`) or the earliest start of the tasks with these names.
+priv fn named_time(tasks: Vec<Task>, names: str, ends: bool) -> When {
+    let any = false
+    let out: i64 = 0
+    for id in words_of(names) {
+        let hit = false
+        for t in tasks {
+            if t.id != id { continue }
+            hit = true
+            if !(if ends { t.ended } else { t.started }) { return .Wait }
+            let v = if ends { t.to } else { t.from }
+            out = if !any { v } else if ends { std.num.max(out, v) } else { std.num.min(out, v) }
+            any = true
+        }
+        if !hit { return .Bad }
+    }
+    if any { .At { v: out } } else { .Bad }
+}
+
+priv fn when_of(s: str, fmt: str) -> Option<i64> {
+    if read_when(s, fmt) is .Some(v) { return .Some(v) }
+    if read_when(s, "YYYY-MM-DD") is .Some(v) { return .Some(v) }
+    read_when(s, "YYYY-MM-DD HH:mm")
+}
+
+priv fn start_of(tasks: Vec<Task>, i: u64, fmt: str) -> When {
+    let start = tasks[i].start.clone()
+    if start.len() == 0 {
+        if i == 0 { return .Bad }
+        return if tasks[i - 1].ended { .At { v: tasks[i - 1].to } } else { .Wait }
+    }
+    if start.starts_with("after ") { return named_time(tasks, start[6..start.len()].clone(), true) }
+    if when_of(start, fmt) is .Some(v) { .At { v } } else { .Bad }
+}
+
+/// `whole` counts the day of an end date in; `rest` has the days that do not count into a length.
+priv fn end_of(tasks: Vec<Task>, i: u64, fmt: str, whole: bool, rest: Rest) -> When {
+    let end = tasks[i].end.clone()
+    let from = tasks[i].from
+    if end.starts_with("until ") { return named_time(tasks, end[6..end.len()].clone(), false) }
+    if when_of(end, fmt) is .Some(v) { return .At { v: if whole { v + DAY } else { v } } }
+    let .Some(to) = after_for(from, end) else { return .Bad }
+    if tasks[i].milestone { return .At { v: to } }
+    let day = std.i64.div_floor(from, DAY)
+    for _ in 0..20000 {
+        if day * DAY >= to { break }
+        if rests(rest, day) { to += DAY }
+        day += 1
+    }
+    .At { v: to }
+}
+
+fn read_gantt(mut d: Diagram, rows: Vec<Row>) -> u64 {
+    let fmt = "YYYY-MM-DD"
+    let axis = ""
+    let every = ""
+    let sections: Vec<str> = []
+    let tasks: Vec<Task> = []
+    let rest = Rest { days: [false, false, false, false, false, false, false], dates: [] }
+    let weekend_from: u64 = 6
+    let weekends = false
+    let whole = false
+    for r in rows {
+        let words = words_of(r.text)
+        match words[0] {
+            "dateFormat" => { fmt = rest_of(r.text, "dateFormat"); continue },
+            "axisFormat" => { axis = rest_of(r.text, "axisFormat"); continue },
+            "tickInterval" => { every = rest_of(r.text, "tickInterval"); continue },
+            "inclusiveEndDates" => { whole = true; continue },
+            "todayMarker" | "weekday" | "click" | "topAxis" => continue,
+            "weekend" => { weekend_from = if words.len() > 1 && words[1] == "friday" { 5 } else { 6 }; continue },
+            "section" => { sections.push(label_of(rest_of(r.text, "section"), 22)); continue },
+            "excludes" => {
+                for w in words_of(rest_of(r.text, "excludes").replace(",", " ")) {
+                    if w == "weekends" { weekends = true; continue }
+                    let hit = false
+                    let names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+                    for i in 0..7 { if names[i] == w { rest.days[i] = true; hit = true } }
+                    if hit { continue }
+                    let .Some(at) = when_of(w, fmt) else { return r.at }
+                    rest.dates.push(std.i64.div_floor(at, DAY))
+                }
+                continue
+            },
+            _ => (),
+        }
+        let colon = r.text.find(":") ?? return r.at
+        if tasks.len() >= 300 { return r.at }
+        let t = Task { at: r.at, name: label_of(r.text[0..colon].clone(), 60).replace("\n", " "), id: "", done: false, active: false, crit: false, milestone: false, line: false,
+            section: sections.len(), start: "", end: "", from: 0, to: 0, started: false, ended: false }
+        let own: Vec<str> = []
+        for f in pieces(r.text[colon + 1..r.text.len()].clone(), ',') {
+            match f {
+                "done" => t.done = true,
+                "active" => t.active = true,
+                "crit" => t.crit = true,
+                "milestone" => t.milestone = true,
+                "vert" => t.line = true,
+                _ => own.push(f.clone()),
+            }
+        }
+        match own.len() {
+            1 => t.end = own[0].clone(),
+            2 => { t.start = own[0].clone(); t.end = own[1].clone() },
+            3 => { t.id = own[0].clone(); t.start = own[1].clone(); t.end = own[2].clone() },
+            _ => return r.at,
+        }
+        tasks.push(t)
+    }
+    if weekends { rest.days[weekend_from] = true; rest.days[(weekend_from + 1) % 7] = true }
+    // With every day off nothing could ever end.
+    let off: u64 = 0
+    for x in rest.days { if x { off += 1 } }
+    if off == 7 { rest = Rest { days: [false, false, false, false, false, false, false], dates: [] }; off = 0 }
+    // Times may refer to later tasks: go over them again while any gets one.
+    let went = true
+    while went {
+        went = false
+        for i in 0..tasks.len() {
+            if !tasks[i].started {
+                match start_of(tasks, i, fmt) {
+                    .At { v } => { tasks[i].from = v; tasks[i].started = true; went = true },
+                    .Wait => continue,
+                    .Bad => return tasks[i].at,
+                }
+            }
+            if tasks[i].ended { continue }
+            match end_of(tasks, i, fmt, whole, rest) {
+                .At { v } => { tasks[i].to = std.num.max(v, tasks[i].from); tasks[i].ended = true; went = true },
+                .Wait => (),
+                .Bad => return tasks[i].at,
+            }
+        }
+    }
+    for t in tasks { if !t.ended { return t.at } }
+    if tasks.len() == 0 { return 0 }
+    draw_gantt(mut d, tasks, sections, rest, off > 0 || rest.dates.len() > 0, axis, every)
+    0
+}
+
+priv fn draw_gantt(mut d: Diagram, tasks: Vec<Task>, sections: Vec<str>, rest: Rest, idle: bool, axis: str, every: str) {
+    let low = tasks[0].from
+    let high = tasks[0].to
+    for t in tasks { low = std.num.min(low, t.from); high = std.num.max(high, t.to) }
+    if high <= low { high = low + DAY }
+    let span = high - low
+    let wide: i64 = 760
+    let row: i64 = 28
+    let bars: Vec<Task> = []
+    for t in tasks { if !t.line { bars.push(t.clone()) } }
+    let tall = bars.len().to_i64() * row + 8
+    // Days off behind everything, when they are wide enough to see.
+    if idle && span / DAY <= 400 {
+        for day in std.i64.div_floor(low, DAY)..std.i64.div_floor(high - 1, DAY) + 1 {
+            if !rests(rest, day) { continue }
+            let a = scaled(std.num.max(day * DAY, low) - low, span, wide)
+            let b = scaled(std.num.min((day + 1) * DAY, high) - low, span, wide)
+            add_rect(mut d, "idle", 0, a, 0, b - a, tall)
+        }
+    }
+    let format = axis.clone()
+    let ticks = ticks_of(low, high, every)
+    if format.len() == 0 {
+        format = "%Y-%m-%d"
+        for t in ticks { if std.i64.rem_floor(t, DAY) != 0 { format = if span > DAY { "%m-%d %H:%M" } else { "%H:%M" } } }
+    }
+    let right = wide
+    let last: i64 = -1000
+    for t in ticks {
+        let x = scaled(t - low, span, wide)
+        add_path(mut d, "grid", 0, "M$x,0V$tall")
+        let text = show_when(t, format)
+        let w = text_size(text).0
+        if x - w / 2 < last + 8 { continue }
+        add_text(mut d, "dim", x, tall + 14, text)
+        last = x + w / 2
+        right = std.num.max(right, last)
+    }
+    let y: i64 = 4
+    let from: i64 = 4
+    let margin: i64 = 30
+    for i in 0..bars.len() {
+        let t = bars[i].clone()
+        let hues: Vec<u64> = [1, 2, 3, 5]
+        let tone = if t.crit { 4 } else if t.section == 0 { 1 } else { hues[(t.section - 1) % 4] }
+        let a = scaled(t.from - low, span, wide)
+        let b = std.num.max(scaled(t.to - low, span, wide), a + 3)
+        if i == 0 || bars[i - 1].section != t.section { from = y }
+        let w = text_size(t.name).0
+        let c = y + row / 2
+        if t.milestone {
+            let m = (a + b) / 2
+            add_path(mut d, "area", tone, "M$m,${c - 9}L${m + 9},${c}L$m,${c + 9}L${m - 9},${c}Z")
+            b = m + 9
+        } else {
+            add_rect(mut d, if t.done { "area done" } else if t.active { "area busy" } else { "area" }, tone, a, y + 4, b - a, row - 8)
+        }
+        if !t.milestone && w + 10 < b - a {
+            add_text(mut d, "", (a + b) / 2, c, t.name)
+        } else if b + 6 + w > wide + 60 && w + 8 < a {
+            add_text(mut d, "right", a - 6 - if t.milestone { 9 } else { 0 }, c, t.name)
+        } else {
+            add_text(mut d, "left", b + 6, c, t.name)
+            right = std.num.max(right, b + 6 + w)
+        }
+        y += row
+        if t.section > 0 && (i + 1 == bars.len() || bars[i + 1].section != t.section) {
+            let name = sections[t.section - 1].clone()
+            add_text(mut d, "strong right", -12, (from + y) / 2, name)
+            margin = std.num.max(margin, text_size(name).0 + 16)
+            if i + 1 < bars.len() { add_path(mut d, "grid", 0, "M-12,${y}H$wide") }
+        }
+    }
+    for t in tasks {
+        if !t.line { continue }
+        let x = scaled((t.from + t.to) / 2 - low, span, wide)
+        add_path(mut d, "stroke", 4, "M$x,0V${tall + 24}")
+        add_text(mut d, "", x, tall + 34, t.name)
+    }
+    d.left = -margin
+    extent(mut d, right, tall + if bars.len() < tasks.len() { 44 } else { 24 })
+}
+
+priv fn scaled(at: i64, span: i64, wide: i64) -> i64 { (at.to_f64() * wide.to_f64() / span.to_f64()).to_i64() }
+
+/// Round moments between `low` and `high`, about eight, or as `tickInterval` asks.
+priv fn ticks_of(low: i64, high: i64, every: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let step: i64 = 0
+    let months: i64 = 0
+    let steps: Vec<i64> = [60, 300, 900, 1800, 3600, 10800, 21600, 43200, DAY, DAY * 2, DAY * 7, DAY * 14]
+    for s in steps { if step == 0 && (high - low) / s <= 9 { step = s } }
+    if step == 0 {
+        months = 1200
+        let round: Vec<i64> = [600, 120, 60, 24, 12, 6, 3, 2, 1]
+        for m in round { if (high - low) / (DAY * 30 * m) <= 10 { months = m } }
+    }
+    let units: Vec<(str, i64)> = [("second", 1), ("minute", 60), ("hour", 3600), ("day", DAY), ("week", DAY * 7), ("month", 0)]
+    for (name, s) in units {
+        let at = every.find(name) ?? continue
+        let .Some(n) = count_of(every[0..at].clone()) else { continue }
+        if n == 0 { continue }
+        if s == 0 {
+            if (high - low) / (DAY * 30 * n) <= 60 { months = n; step = 0 }
+        } else if (high - low) / (s * n) <= 60 { step = s * n }
+    }
+    if step > 0 {
+        // Weeks start on Monday; the first day of 1970 was a Thursday.
+        let shift = if step % (DAY * 7) == 0 { DAY * 4 } else { 0 }
+        let at = std.i64.div_floor(low - shift + step - 1, step) * step + shift
+        while at <= high { out.push(at); at += step }
+        return out
+    }
+    let text = day_text(std.i64.div_floor(low, DAY))
+    let month = std.i64.div_floor(part_of(text, 0, 4) * 12 + part_of(text, 5, 7) - 1, months) * months
+    for _ in 0..80 {
+        let .Some(day) = day_of(month / 12, month % 12 + 1, 1) else { break }
+        if day * DAY > high { break }
+        if day * DAY >= low { out.push(day * DAY) }
+        month += months
+    }
+    out
+}

@@ -1,0 +1,35 @@
+namespace paper
+
+fn own() -> Vec<OwnWord> {
+    Rules.parse("{\"words\":{\"python\":{\"self cls\":\"variable.self\",\"await\":\"keyword.wait\"},\"*\":{\"logger\":\"constant\"},\"shell\":{\"apt\":\"function\"},\"css\":{\"color\":\"type\"},\"go\":{\"fmt\":\"type\"}}}").own
+}
+
+test "own words win in languages of the package" {
+    let got = html_with("python", "async def f(self): await self.logger.info(\"self\") # self", own())
+    assert got.contains("t-keyword-async\">async</span>")
+    assert got.contains("t-keyword t-keyword-wait\">await</span>")
+    assert got.contains("(</span><span class=\"t-variable t-variable-self\">self</span>")
+    assert got.contains("<span class=\"t-constant\">logger</span>")
+    assert got.contains("<span class=\"t-string\">&quot;self&quot;</span>") && got.contains("t-comment\"># self</span>")
+}
+
+test "own words win in the generic lexer and inside other languages" {
+    assert html_with("go", "func fmt(logger)", own()).contains("t-type\">fmt</span>")
+    assert html_with("go", "func fmt(logger)", own()).contains("t-constant\">logger</span>")
+    assert html_with("docker", "RUN apt update", own()).contains("t-function\">apt</span>")
+    assert html_with("make", "a:\n\tapt update", own()).contains("t-function\">apt</span>")
+    assert html_with("markup", "<style>a { color: red }</style>", own()).contains("t-type\">color</span>")
+    assert !html_with("rust", "self", own()).contains("t-variable-self")
+}
+
+test "broken settings are left out" {
+    assert Rules.parse("{\"words\":{\"python\":{\"a\":1,\"b\":\"x\\\"y\",\"c\":\"a.b.c\",\"d\":\"type\"},\"go\":[]}}").own.len() == 1
+    assert Rules.parse("{\"words\":3}").own.len() == 0
+    assert Rules.parse("{}").stamp == 0 && Rules.parse("{\"words\":{\"go\":{\"a\":\"type\"}}}").stamp != 0
+    assert !valid_group("\"><script>") && valid_group("variable.self") && !valid_group(".x")
+}
+
+test "fences use own words" {
+    let parts = render_md("```python\nself\n```\n\n```py\nself\n```\n", own())
+    assert parts[0].replace("t-variable-self", "").len() == parts[0].len() - 2 * 15
+}

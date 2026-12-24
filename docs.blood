@@ -1,0 +1,160 @@
+namespace paper
+
+/// A lexer checkpoint is kept every this many lines.
+const STEP: u64 = 256
+/// Longer lines are cut for display: one minified line must not become a huge page.
+pub const MAX_SHOWN: u64 = 4000
+pub const MAX_FILE: u64 = 268_435_456
+/// How much text one request may lex to reach its first line. Beyond that, colors restart at the page.
+const MAX_CATCH_UP: u64 = 33_554_432
+const OPEN_DOCS: u64 = 6
+
+pub struct Doc {
+    pub path: str,
+    pub rev: str,
+    pub lang: Lang,
+    pub own: Vec<OwnWord>,
+    /// The grammar for `lang`, made when the first line is colored: a search opens many files and shows few.
+    pub grammar: Vec<Grammar>,
+    pub text: str,
+    /// Where each line starts, plus a last entry one past the final line.
+    pub starts: Vec<u64>,
+    pub width: u64,
+    pub marks: Vec<Lx>,
+    /// Rendered Markdown, in parts of whole blocks. Empty until asked for.
+    pub parts: Vec<str>,
+    /// The width lines are wrapped to, 0 for none, and the first row of each line plus the row count.
+    pub wrap: u64,
+    pub tops: Vec<u64>,
+}
+
+pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move text: str) -> Doc {
+    let starts: Vec<u64> = [0]
+    let width: u64 = 0
+    let bytes = std.bytes.of_str(text)
+    let n = bytes.len()
+    let at: u64 = 0
+    while at < n {
+        let end = std.bytes.find_byte(bytes, at, n, '\n')
+        width = std.num.max(width, end - at)
+        at = end + 1
+        starts.push(at)
+    }
+    if n == 0 { starts.push(1) }
+    let first = lx_start(lang)
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [] }
+}
+
+pub fn Doc.lines(d: Doc) -> u64 { d.starts.len() - 1 }
+
+/// Line `i` without its line ending.
+pub fn Doc.line(d: Doc, i: u64) -> str {
+    let from = d.starts[i]
+    let to = d.starts[i + 1] - 1
+    if to > from && d.text.byte(to - 1) == '\r' { to -= 1 }
+    d.text[from..to].clone()
+}
+
+pub fn Doc.prepare(mut d: Doc) {
+    if d.grammar.len() == 0 { d.grammar.push(Grammar.new(d.lang, d.own)) }
+}
+
+/// The lexer state at the start of line `i`, extending the checkpoints on the way.
+pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
+    if d.lang.engine == .Plain { return .Plain }
+    d.prepare()
+    let spans: Vec<syntax.Span> = []
+    let scratch: Vec<Token> = []
+    let known = std.num.min(i / STEP, d.marks.len() - 1)
+    let line = known * STEP
+    if d.starts[i] - d.starts[line] > MAX_CATCH_UP { return lx_start(d.lang) }
+    let lx = d.marks[known]
+    while line < i {
+        let text = d.line(line)
+        lex_skip(mut lx, d.grammar[0], shown(text), mut spans, mut scratch)
+        line += 1
+        if line % STEP == 0 && d.marks.len() == line / STEP { d.marks.push(lx) }
+    }
+    lx
+}
+
+/// The part of a line that is displayed.
+pub fn shown(line: str) -> str {
+    if line.len() <= MAX_SHOWN { return line.clone() }
+    line[0..line.floor_char_boundary(MAX_SHOWN)].clone()
+}
+
+/// Lines `from..to` as HTML; `hits[i]` marks matches on line `from + i` when present.
+pub fn Doc.html(mut d: Doc, from: u64, to: u64, hits: Vec<Vec<Hit>>) -> Vec<str> {
+    d.prepare()
+    let lx = d.state_at(from)
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let rows: Vec<str> = []
+    for i in from..to {
+        let full = d.line(i)
+        let line = shown(full)
+        lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+        let out = std.bytes.Bytes.with_capacity(line.len() * 2)
+        if i - from < hits.len() { push_line(mut out, line, tokens, hits[i - from]) } else { push_line(mut out, line, tokens, []) }
+        if full.len() > line.len() { out.push_str("<span class=\"cut\"> … ${full.len() - line.len()} bytes</span>") }
+        rows.push(out.to_str() ?? "")
+    }
+    rows
+}
+
+/// The path of `rel` when it is a file inside `root`, following links.
+pub fn inside(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
+    if rel.len() == 0 || rel.contains("\0") { return .None }
+    let full = std.sys.Fs.resolve(std.path.join(root, rel)) ?? return .None
+    let prefix = if root == "/" { "/" } else { "$root/" }
+    if full.starts_with(prefix) { .Some(full) } else { .None }
+}
+
+/// Changes when the file does, and when it would be colored in another way.
+priv fn revision(stat: std.sys.Stat, lang: Lang, rules: Rules) -> str {
+    "${stat.modified.ns}-${stat.len}-${lang.id}-${rules.stamp}"
+}
+
+/// The revision `open_doc` would give the file now, or "" when it is gone.
+pub fn rev_of(root: str, rel: str, rules: Rules) -> str needs { std.sys.Fs } {
+    let .Some(full) = inside(root, rel) else { return "" }
+    try { revision(std.sys.Fs.stat(full)?, rules.lang(rel), rules) } catch { std.sys.IoError { .. } => "" }
+}
+
+pub enum OpenError { Missing, TooBig, Binary }
+
+/// Moves the document for `rel` to the end of `docs`, reading it again when the file or its language has changed.
+pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { std.sys.Fs } fails { OpenError } {
+    let .Some(full) = inside(root, rel) else { fail OpenError.Missing }
+    let stat = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
+    if stat.kind != std.sys.FileKind.File { fail OpenError.Missing }
+    if stat.len > MAX_FILE { fail OpenError.TooBig }
+    let lang = rules.lang(rel)
+    let rev = revision(stat, lang, rules)
+    for i in 0..docs.len() {
+        if docs[i].path == rel {
+            let d = docs.remove(i) ?? break
+            if d.rev == rev { docs.push(move d); return }
+            break
+        }
+    }
+    let bytes = try { std.sys.Fs.read(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
+    let head = std.num.min(bytes.len(), 8192)
+    if std.bytes.find_byte(bytes, 0, head, 0) < head { fail OpenError.Binary }
+    if docs.len() >= OPEN_DOCS { let _oldest = docs.remove(0) ?? fail OpenError.Missing }
+    docs.push(Doc.new(rel, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes)))
+}
+
+/// Files under `root` that Git does not ignore, relative to it.
+pub fn list_files(root: str, limit: u64) -> Vec<str> needs { std.sys.Fs } {
+    let opts = walk.Options.new([root.clone()])
+    opts.gitignore = .Always
+    let w = walk.Walk.new(opts)
+    let out: Vec<str> = []
+    while out.len() < limit {
+        let .Some(e) = w.next() else { break }
+        if e.kind == std.sys.FileKind.File && !e.rel.contains("node_modules/") { out.push(e.rel.clone()) }
+    }
+    out
+}

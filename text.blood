@@ -1,0 +1,103 @@
+namespace paper
+
+pub fn base_name(path: str) -> str {
+    let at = path.len()
+    while at > 0 && path.byte(at - 1) != '/' { at -= 1 }
+    path[at..path.len()].clone()
+}
+
+/// The extension in lower case, without its dot.
+pub fn ext_of(path: str) -> str {
+    let name = base_name(path)
+    let at = name.len()
+    while at > 0 {
+        at -= 1
+        if name.byte(at) == '.' {
+            let ext = ""
+            for i in at + 1..name.len() { ext.push_byte(std.text.ascii_lower(name.byte(i)) & 127) }
+            return ext
+        }
+    }
+    ""
+}
+
+pub fn push_escaped(mut out: std.bytes.Bytes, s: [u8]) {
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let e = match s[i] { '&' => "&amp;", '<' => "&lt;", '>' => "&gt;", '"' => "&quot;", _ => "" }
+        if e.len() > 0 {
+            out.push_bytes(s[from..i])
+            out.push_str(e)
+            from = i + 1
+        }
+    }
+    out.push_bytes(s[from..s.len()])
+}
+
+/// Lower-cases ASCII and Russian letters in place. Every letter keeps its byte length, so offsets stay valid.
+pub fn fold(mut b: std.bytes.Bytes) {
+    let n = b.len()
+    let s = b.slice_mut(0, n)
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c >= 'A' && c <= 'Z' { s[i] = c + 32 }
+        if c == 0xD0 && i + 1 < n {
+            let d = s[i + 1]
+            if d >= 0x90 && d <= 0x9F { s[i + 1] = d + 0x20 }
+            if d >= 0xA0 && d <= 0xAF { s[i] = 0xD1; s[i + 1] = d - 0x20 }
+            if d == 0x81 { s[i] = 0xD1; s[i + 1] = 0x91 }
+            i += 1
+        }
+        i += 1
+    }
+}
+
+/// A byte range of a line to mark as found.
+@derive(Copy, std.Json)
+pub struct Hit { pub start: u64, pub end: u64 }
+
+/// Writes `line` as HTML: a span per token, `<mark>` around each hit. Tokens and hits are in order.
+pub fn push_line(mut out: std.bytes.Bytes, line: str, tokens: Vec<Token>, hits: Vec<Hit>) {
+    let bytes = std.bytes.of_str(line)
+    let at: u64 = 0
+    let h: u64 = 0
+    for t in tokens {
+        if t.start < at || t.end > bytes.len() { continue }
+        push_marked(mut out, bytes, at, t.start, hits, mut h)
+        out.push_str("<span class=\"")
+        push_classes(mut out, t.group)
+        out.push_str("\">")
+        push_marked(mut out, bytes, t.start, t.end, hits, mut h)
+        out.push_str("</span>")
+        at = t.end
+    }
+    push_marked(mut out, bytes, at, bytes.len(), hits, mut h)
+}
+
+/// `keyword.async` becomes `t-keyword t-keyword-async`: the parent class gives the inherited color.
+priv fn push_classes(mut out: std.bytes.Bytes, group: str) {
+    out.push_str("t-")
+    let dot = group.find(".") ?? group.len()
+    if dot < group.len() {
+        out.push_str(group[0..dot])
+        out.push_str(" t-")
+        out.push_str(group.replace(".", "-"))
+    } else {
+        out.push_str(group)
+    }
+}
+
+priv fn push_marked(mut out: std.bytes.Bytes, s: [u8], from: u64, to: u64, hits: Vec<Hit>, mut h: u64) {
+    let at = from
+    while at < to {
+        while h < hits.len() && hits[h].end <= at { h += 1 }
+        if h >= hits.len() || hits[h].start >= to { push_escaped(mut out, s[at..to]); return }
+        if hits[h].start > at { push_escaped(mut out, s[at..hits[h].start]); at = hits[h].start }
+        let end = std.num.min(hits[h].end, to)
+        out.push_str("<mark>")
+        push_escaped(mut out, s[at..end])
+        out.push_str("</mark>")
+        at = end
+    }
+}
