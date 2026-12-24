@@ -70,3 +70,46 @@ test "folding many bytes at once gives what folding one by one does" {
         }
     }
 }
+
+fn tinted(path: str, text: str, line: u64) -> str {
+    let d = Doc.new(path, "1", lang_of(path), [], text.clone())
+    d.html(line, line + 1, [])[0].clone()
+}
+
+test "rows of a dump are data and what follows them is code" {
+    let dump = "COPY public.a (id, note) FROM stdin;\n1\tdon't\n2\tCREATE x\n\\.\nSELECT 1;\n"
+    assert tinted("a.sql", dump, 0).contains("<span")
+    assert tinted("a.sql", dump, 1) == "1\tdon't" && tinted("a.sql", dump, 2) == "2\tCREATE x"
+    assert tinted("a.sql", dump, 3) == "\\."
+    assert tinted("a.sql", dump, 4).contains("t-keyword")
+    // A copy from a file has no rows.
+    assert tinted("a.sql", "COPY a FROM '/x';\nSELECT 1;\n", 1).contains("t-keyword")
+}
+
+test "a new statement ends a string left open, but not a comment or a text" {
+    let mysql = "INSERT INTO a VALUES ('it\\'s');\nCREATE TABLE b (id int);\n"
+    assert tinted("a.sql", mysql, 1).contains("t-keyword")
+    let text = "INSERT INTO a VALUES ('one\nCreate two\n  CREATE three');\nSELECT 1;\n"
+    assert tinted("a.sql", text, 1) == "<span class=\"t-string\">Create two</span>"
+    assert tinted("a.sql", text, 3).contains("t-keyword")
+    assert tinted("a.sql", "/*\nCREATE TABLE b (id int);\n*/\n", 1).starts_with("<span class=\"t-comment\">CREATE")
+}
+
+test "after a jump over too much text colors are right or absent" {
+    let row = ""
+    for _ in 0..1000 { row.push(" ") }
+    row.push("\n")
+    let filler = ""
+    for _ in 0..34_000 { filler.push(row) }
+    assert filler.len() > 33_554_432
+    let last: u64 = 34_001
+    assert tinted("a.py", "\"\"\"\n${filler}if x\n", last) == "if x"
+    assert tinted("a.json", "[\n${filler}true\n", last).contains("t-constant")
+    assert tinted("a.sql", "SELECT 1;\n${filler}SELECT 2;\n", last).contains("t-keyword")
+    assert tinted("a.sql", "COPY a (b) FROM stdin;\n${filler}don't 1\n", last) == "don't 1"
+    // Checkpoints after the start of the rows do not hide it.
+    let seen = Doc.new("a.sql", "1", lang_of("a.sql"), [], "COPY a (b) FROM stdin;\n${filler}don't 1\n")
+    let _ = seen.html(1000, 1001, [])
+    assert seen.html(last, last + 1, [])[0] == "don't 1"
+    assert tinted("a.sql", "COPY a (b) FROM stdin;\n\\.\n${filler}SELECT 2;\n", last + 1).contains("t-keyword")
+}

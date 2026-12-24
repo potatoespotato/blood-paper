@@ -5,6 +5,8 @@ namespace paper
 pub enum Lx {
     Plain,
     Rich { lexer: syntax.Lexer },
+    /// `data` inside the rows of a dump, between `COPY … FROM stdin;` and `\.`.
+    Sql { lexer: syntax.Lexer, data: bool },
     Table { mode: Mode },
     Markup { m: MarkupState },
     Docker { d: DockerState },
@@ -40,7 +42,7 @@ pub struct Token { pub start: u64, pub end: u64, pub group: str }
 pub fn lx_start(lang: Lang) -> Lx {
     match lang.engine {
         .Plain => .Plain,
-        .Rich => .Rich { lexer: syntax.start(lang.id) },
+        .Rich => if lang.id == "sql" { .Sql { lexer: syntax.start("sql"), data: false } } else { .Rich { lexer: syntax.start(lang.id) } },
         .Table => .Table { mode: .Normal },
         .Markup => .Markup { m: MarkupState { mode: .Normal, opening: .None, body: .None, script: syntax.start("typescript"), style: .Normal } },
         .Make | .Just => .Recipes { r: RecipeState { code: syntax.start("shell"), inside: 0, joined: false, script: false, head: true, open: false } },
@@ -78,6 +80,13 @@ pub fn lex(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut o
             let l = lexer
             lex_rich(mut l, g, line, 0, line.len(), mut spans, mut out)
             lx = .Rich { lexer: l }
+        },
+        .Sql { lexer, data } => {
+            if data { lx = .Sql { lexer, data: !ends_rows(line) }; return }
+            let l = lexer
+            if starts_statement(line) && in_string(l) { l = syntax.start("sql") }
+            lex_rich(mut l, g, line, 0, line.len(), mut spans, mut out)
+            lx = .Sql { lexer: l, data: starts_rows(line) }
         },
         .Table { mode } => {
             let m = mode
@@ -130,9 +139,32 @@ pub fn lex_skip(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, 
             syntax.lex_line(mut l, line, mut spans)
             lx = .Rich { lexer: l }
         },
-        .Table { .. } | .Markup { .. } | .Docker { .. } | .Recipes { .. } => lex(mut lx, g, line, mut spans, mut scratch),
+        .Sql { .. } | .Table { .. } | .Markup { .. } | .Docker { .. } | .Recipes { .. } => lex(mut lx, g, line, mut spans, mut scratch),
     }
 }
+
+/// Words a dump begins a statement with. Only in capitals: a text may well begin with "Create".
+const STATEMENTS: str = "CREATE ALTER DROP INSERT COPY GRANT REVOKE LOCK UNLOCK COMMENT"
+
+/// Whether a quote left open before `line` must have been a mistake: MySQL writes `'it\'s'`, which the lexer does
+/// not know, and without this the rest of the file would be a string.
+priv fn starts_statement(line: str) -> bool {
+    let end = line.find(" ") ?? return false
+    in_list(STATEMENTS, line[0..end].clone())
+}
+
+/// Whether a line that starts in this state starts inside quotes. The state is the lexer's own affair, so a word is tried.
+priv fn in_string(l: syntax.Lexer) -> bool {
+    let probe = l
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut probe, "x", mut spans)
+    spans.len() > 0 && spans[0].tone is .StringLit
+}
+
+/// `COPY … FROM stdin;`: rows of data follow, up to `ends_rows`.
+pub fn starts_rows(line: str) -> bool { line.starts_with("COPY ") && line.trim().ends_with(" FROM stdin;") }
+
+pub fn ends_rows(line: str) -> bool { line == "\\." }
 
 priv fn is_word(b: u8) -> bool {
     (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 128
