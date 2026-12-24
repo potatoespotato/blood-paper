@@ -1,11 +1,11 @@
 /** What this tab knows. The address stays the same; the place in the project lives here and in the browser's history. */
 import { batch, computed, signal } from './preact.mjs';
 import { api, post } from './api.mjs';
-import { DEFAULTS } from './theme.mjs';
+import { DEFAULTS, readPrefs } from './theme.mjs';
 
 export const prefs = signal({ ...DEFAULTS });
 /** Of a row of code, in pixels. */
-export const rowHeight = computed(() => Math.round(prefs.value.fontSize * prefs.value.codeScale * 1.55));
+export const rowHeight = computed(() => Math.round(prefs.value.monoFontSize * 1.55));
 export const langs = signal([]);
 /** The folders seen before, the latest first: { root, path, line, top }. */
 export const folders = signal([]);
@@ -138,7 +138,7 @@ export function savePrefs() {
 }
 
 export async function load() {
-  prefs.value = { ...DEFAULTS, ...(await api('/api/prefs').catch(() => ({}))) };
+  prefs.value = readPrefs(await api('/api/prefs').catch(() => ({})));
   const [memory, known] = await Promise.all([loadFolders(), api('/api/langs')]);
   filesOpen.value = memory.files;
   langs.value = known.langs;

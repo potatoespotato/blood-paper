@@ -74,6 +74,9 @@ Blood 0.0.22; пакеты `http`, `md`, `syntax`, `walk`. Фронт: ES-мод
 Группы наследуются: `keyword.async` → `keyword`. Порядок поиска цвета: группа в языке → группа в `*` →
 то же для родителя → тема. Настройка хранится в `prefs.syntax`, тема-зависимая — в `prefs.syntaxByTheme`.
 
+Размеры в px, у каждого шрифта свой: `prefs.uiFontSize`, `fontSize`, `headingFontSize` (для `h1`, остальные уровни
+пропорционально), `monoFontSize`. Прежний `codeScale` пересчитывается при чтении настроек.
+
 Шрифты: основной — `prefs.fontMono` (и `fontUi`, `fontProse`, `fontHeading`), запасные по порядку —
 `prefs.fontFallbacks`, например `{"fontMono": ["Noto Sans Mono"]}`.
 

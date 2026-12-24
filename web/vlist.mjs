@@ -71,7 +71,7 @@ export class VirtualList {
     this.size.className = 'vlist-size';
     this.size.style.width = `${(wrap || width) + String(lines).length + 6}ch`;
     this.size.style.fontFamily = 'var(--font-mono)';
-    this.size.style.fontSize = 'calc(var(--font-size) * var(--code-font-scale, 0.92))';
+    this.size.style.fontSize = 'var(--code-font-size)';
     this.el.append(this.size);
     host.replaceChildren(this.el);
     this.geometry = new Geometry(rows, rowHeight, this.el.clientHeight);

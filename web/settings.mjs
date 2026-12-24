@@ -54,7 +54,11 @@ function put(map, a, b, value) {
   return { ...map, [a]: inner };
 }
 
+/** A setting with one control. */
 const Line = ({ label, children }) => html`<label class="line"><span>${label}</span>${children}</label>`;
+
+/** A setting with buttons. A label would hover and press the first of them wherever the pointer is on the line. */
+const Group = ({ label, children }) => html`<div class="line" role="group" aria-label=${label}><span>${label}</span>${children}</div>`;
 
 const Chips = ({ values, current, pick }) => html`
   <div class="chips">${values.map((value) => html`<button type="button" class="btn" key=${value} aria-pressed=${String(value === current)} onClick=${() => pick(value)}>${value}</button>`)}</div>`;
@@ -161,7 +165,7 @@ function Wrap() {
     event.target.value = prefs.value.wrap || '';
   };
   return html`
-    <${Line} label="Перенос кода">
+    <${Group} label="Перенос кода">
       <${Chips} values=${['выкл', '80', '100', '120']} current=${wrap ? String(wrap) : 'выкл'} pick=${(value) => changePrefs({ wrap: Number(value) || 0 })} />
       <input type="number" class="input" min="20" max="400" placeholder="своё" aria-label="Символов в строке" value=${wrap || ''} onChange=${other} />
     <//>`;
@@ -173,7 +177,7 @@ function Trusted() {
   return html`
     <h2>Доверенные каталоги HTML</h2>
     ${trusted.map((dir) => html`
-      <${Line} key=${dir} label=${dir}><button type="button" class="undo" onClick=${() => changePrefs({ trusted: trusted.filter((t) => t !== dir) })}>убрать</button><//>`)}`;
+      <${Group} key=${dir} label=${dir}><button type="button" class="undo" onClick=${() => changePrefs({ trusted: trusted.filter((t) => t !== dir) })}>убрать</button><//>`)}`;
 }
 
 export function Settings() {
@@ -196,11 +200,8 @@ export function Settings() {
         <h2>Текст</h2>
         <${Chips} values=${Object.keys(FONT_PRESETS)} current=${preset} pick=${(name) => changePrefs(FONT_PRESETS[name])} />
         ${FONTS.map(([name, label, sample]) => html`<${FontField} key=${name} name=${name} label=${label} sample=${sample} />`)}
-        <${Range} label="Размер текста" name="fontSize" min="10" max="22" step="1" />
-        <${Range} label="Размер интерфейса" name="uiFontSize" min="8" max="18" step="1" />
         <${Range} label="Высота строки" name="lineHeight" min="1.3" max="2" step="0.05" />
-        <${Range} label="Масштаб кода" name="codeScale" min="0.7" max="1.3" step="0.02" />
-        <${Line} label="Ширина страницы"><${Chips} values=${['narrow', 'default', 'wide', 'full']} current=${now.contentWidth} pick=${(contentWidth) => changePrefs({ contentWidth })} /><//>
+        <${Group} label="Ширина страницы"><${Chips} values=${['narrow', 'default', 'wide', 'full']} current=${now.contentWidth} pick=${(contentWidth) => changePrefs({ contentWidth })} /><//>
         <${Wrap} />
         <h2>Сон</h2>
         <${Select} label="Без открытых страниц" value=${String(now.sleepMinutes)} options=${SLEEP} pick=${(minutes) => changePrefs({ sleepMinutes: Number(minutes) })} />
