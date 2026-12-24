@@ -89,18 +89,32 @@ pub fn near(d: Doc, q: Query, line: u64, start: u64, back: bool, wrap: u64) -> N
     let i = line_of(d, offset)
     let from = offset - d.starts[i]
     let out = Near { rev: d.rev.clone(), found: true, around, hidden: false, line: i, start: from, end: from + q.needle.len(), row: i, at: from }
-    let text = d.line(i)
     if wrap == 0 {
-        out.hidden = from >= shown(text).len()
+        out.hidden = from >= d.shown_line(i).len()
         return out
     }
-    let cuts: Vec<u64> = []
-    let _ = breaks(text, wrap, mut cuts)
-    let k: u64 = 0
-    while k < cuts.len() && cuts[k] <= from { k += 1 }
-    out.row = d.tops[i] + k
-    if k > 0 { out.at = from - cuts[k - 1] }
+    let start = d.row_start(i, from)
+    out.row = d.tops[i] + start.0
+    out.at = from - start.1
     out
+}
+
+/// Which row of line `i` shows its byte `at`, and where that row starts.
+priv fn Doc.row_start(d: Doc, i: u64, at: u64) -> (u64, u64) {
+    for l in d.long { if l.line == i { return last_cut(l.cuts, at) } }
+    let cuts: Vec<u64> = []
+    let _ = breaks(d.line(i), d.wrap, mut cuts)
+    last_cut(cuts, at)
+}
+
+priv fn last_cut(cuts: Vec<u64>, at: u64) -> (u64, u64) {
+    let low: u64 = 0
+    let high = cuts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if cuts[mid] <= at { low = mid + 1 } else { high = mid }
+    }
+    (low, if low > 0 { cuts[low - 1] } else { 0 })
 }
 
 /// The matches that touch bytes `from..to` of line `i`, counted from the start of the line.
@@ -109,7 +123,7 @@ pub fn Doc.hits_on(d: Doc, q: Query, i: u64, from: u64, to: u64) -> Vec<Hit> {
     if q.blank() { return out }
     let key = q.key()
     let base = d.starts[i]
-    let size = d.end_of(i + 1) - base
+    let size = d.line_end(i) - base
     // One more byte on each side tells whether a word ends there.
     let more = key.len() + 1
     let a = if size <= WHOLE_LINE || from < more { 0 } else { d.text.floor_char_boundary(base + from - more) - base }

@@ -2,8 +2,6 @@ namespace paper
 
 fn text_doc(text: str) -> Doc { Doc.new("a.txt", "1", lang_of("a.txt"), [], text.clone()) }
 
-fn exact(needle: str) -> Query { Query { needle: needle.clone(), case_sensitive: true, word: false } }
-
 /// Every match from the start until the search comes around, as line and byte.
 fn walk_all(d: Doc, q: Query, back: bool) -> Vec<(u64, u64)> {
     let out: Vec<(u64, u64)> = []
@@ -101,4 +99,36 @@ test "marks deep in a very long line" {
     let marks = d.hits_on(word, 0, 110_000, 110_110)
     assert marks.len() == 10
     for m in marks { assert m.start % 11 == 0 && m.end == m.start + 10 }
+}
+
+test "a match far into a very long line is found in its row" {
+    let text = "top\n"
+    for _ in 0..40_000 { text.push("слово ") }
+    text.push("needle and more\n")
+    let d = text_doc(text)
+    d.wrap_to(80)
+    let m = near(d, exact("needle"), 0, 0, false, 80)
+    assert m.found && !m.hidden && m.line == 1 && m.start == 440_000
+    let row = d.wrapped(m.row, m.row + 1, exact("needle")).rows[0]
+    assert row.contains("<mark>needle</mark>")
+    let before = row[0..row.find("<mark>") ?? 0]
+    assert before.len() == m.at
+}
+
+test "steps go through laid out text, or the file as it is" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let text = "{\"list\":["
+        for i in 0..3000 { text.push("$i,") }
+        text.push("\"needle\"]}")
+        std.sys.write_text(t.join("a.json"), text)?
+        let docs: Vec<Doc> = []
+        open_doc(mut docs, root, "a.json", Rules.parse(""), false)?
+        assert near(docs[0], exact("needle"), 0, 0, false, 0).line > 3000
+        open_doc(mut docs, root, "a.json", Rules.parse(""), true)?
+        assert docs.len() == 2
+        assert near(docs[1], exact("needle"), 0, 0, false, 0).line == 0
+    }
 }

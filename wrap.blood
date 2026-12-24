@@ -4,12 +4,15 @@ namespace paper
 
 const TAB: u64 = 4
 /// Colors reach this far into one line; the rest of it is shown plain.
-const COLORED: u64 = 65_536
+pub const COLORED: u64 = 65_536
 const MIN_COLS: u64 = 20
 const MAX_COLS: u64 = 1000
 
 /// Rows as HTML; `nums[i]` is the line of row `i`, from 1. `cont` tells that the first row continues a line.
 pub struct Wrapped { pub rows: Vec<str>, pub nums: Vec<u64>, pub cont: bool }
+
+/// A line longer than `COLORED`: what `breaks` gives for the current width.
+pub struct LongLine { pub line: u64, pub pad: u64, pub cuts: Vec<u64> }
 
 /// A wrap width from a request; 0 turns wrapping off.
 pub fn cols_of(n: u64) -> u64 { if n == 0 { 0 } else { std.num.max(MIN_COLS, std.num.min(n, MAX_COLS)) } }
@@ -54,11 +57,12 @@ pub fn breaks(text: str, cols: u64, mut out: Vec<u64>) -> u64 {
     if indent * 2 > cols { 0 } else { indent }
 }
 
-/// Counts the rows of every line for `cols`, once per width.
+/// Counts the rows of every line for `cols`, once per width, and keeps where the rows of long lines start.
 pub fn Doc.wrap_to(mut d: Doc, cols: u64) {
     if d.wrap == cols { return }
     let tops: Vec<u64> = Vec.with_capacity(d.starts.len())
     let cuts: Vec<u64> = []
+    let long: Vec<LongLine> = []
     let row: u64 = 0
     let bytes = std.bytes.of_str(d.text)
     for i in 0..d.lines() {
@@ -69,12 +73,14 @@ pub fn Doc.wrap_to(mut d: Doc, cols: u64) {
         if to - from > cols || std.bytes.find_byte(bytes, from, to, '\t') < to {
             // The line alone: handing over the whole text here would copy it for every line.
             let line = d.line(i)
-            let _ = breaks(line, cols, mut cuts)
+            let pad = breaks(line, cols, mut cuts)
             row += cuts.len()
+            if line.len() > COLORED { long.push(LongLine { line: i, pad, cuts: cuts.clone() }) }
         }
     }
     tops.push(row)
     d.tops = tops
+    d.long = long
     d.wrap = cols
 }
 
@@ -101,28 +107,32 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
     let tokens: Vec<Token> = []
     let scratch: Vec<Token> = []
     let cuts: Vec<u64> = []
+    let n: u64 = 0
     while i < d.lines() && d.tops[i] < to {
-        let line = d.line(i)
-        if line.len() <= MAX_SHOWN {
-            lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+        // Only the colored part and the asked rows are copied: the whole line may be the whole file.
+        let base = d.starts[i]
+        let size = d.line_end(i) - base
+        let head = d.text[base..d.text.floor_char_boundary(base + std.num.min(COLORED, size))].clone()
+        if size <= MAX_SHOWN {
+            lex(mut lx, d.grammar[0], head, mut spans, mut tokens)
         } else {
             // The next line must start in the state `state_at` gives it, which reads only the shown part.
             let own = lx
-            lex(mut own, d.grammar[0], line[0..line.floor_char_boundary(std.num.min(COLORED, line.len()))].clone(), mut spans, mut tokens)
-            lex_skip(mut lx, d.grammar[0], shown(line), mut spans, mut scratch)
+            lex(mut own, d.grammar[0], head, mut spans, mut tokens)
+            lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
         }
-        let pad = breaks(line, d.wrap, mut cuts)
-        let first = if from > d.tops[i] { cuts[from - d.tops[i] - 1] } else { 0 }
-        let last = if to < d.tops[i + 1] { cuts[to - d.tops[i] - 1] } else { line.len() }
-        let hits = d.hits_on(q, i, first, last)
+        let kept = size > COLORED
+        if kept { while d.long[n].line < i { n += 1 } }
+        let pad = if kept { d.long[n].pad } else { breaks(head, d.wrap, mut cuts) }
+        let first = if from > d.tops[i] { from - d.tops[i] } else { 0 }
+        let end = std.num.min(to, d.tops[i + 1]) - d.tops[i]
+        let hits = if kept { d.hits_on(q, i, edge(d.long[n].cuts, first, size), edge(d.long[n].cuts, end, size)) } else { d.hits_on(q, i, edge(cuts, first, size), edge(cuts, end, size)) }
         let t: u64 = 0
-        for k in 0..cuts.len() + 1 {
-            let row = d.tops[i] + k
-            if row >= to { break }
-            let a = if k == 0 { 0 } else { cuts[k - 1] }
-            let b = if k < cuts.len() { cuts[k] } else { line.len() }
+        for row in std.num.max(from, d.tops[i])..std.num.min(to, d.tops[i + 1]) {
+            let k = row - d.tops[i]
+            let a = if kept { edge(d.long[n].cuts, k, size) } else { edge(cuts, k, size) }
+            let b = if kept { edge(d.long[n].cuts, k + 1, size) } else { edge(cuts, k + 1, size) }
             while t < tokens.len() && tokens[t].end <= a { t += 1 }
-            if row < from { continue }
             let own: Vec<Token> = []
             let j = t
             while j < tokens.len() && tokens[j].start < b {
@@ -131,11 +141,16 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
             }
             let html = std.bytes.Bytes.with_capacity((b - a) * 2)
             if k > 0 && pad > 0 { html.push_str("<i class=\"pad\" style=\"--n:$pad\"></i>") }
-            push_line(mut html, line[a..b].clone(), own, hits_within(hits, a, b))
+            push_line(mut html, d.text[base + a..base + b].clone(), own, hits_within(hits, a, b))
             out.rows.push(html.to_str() ?? "")
             out.nums.push(i + 1)
         }
         i += 1
     }
     out
+}
+
+/// Where row `k` of a line of `size` bytes starts; one past the last row, where the line ends.
+priv fn edge(cuts: Vec<u64>, k: u64, size: u64) -> u64 {
+    if k == 0 { 0 } else if k <= cuts.len() { cuts[k - 1] } else { size }
 }
