@@ -1,58 +1,64 @@
-import { fontStack } from './theme.mjs';
-import { el, openPicker } from './picker.mjs';
+import { html, signal } from './preact.mjs';
+import { api } from './api.mjs';
+import { openPicker } from './picker.mjs';
+import { changePrefs, prefs } from './state.mjs';
+import { FONT_VARS, fontStack } from './theme.mjs';
 
-/** Fields where only fixed-width fonts are listed; kept while the page is open. */
-const fixedOnly = new Set(['fontMono']);
-
-/** One font setting: the main font, then the fonts used for characters it lacks. Every choice is made in a dialog on top. */
-export function fontField({ key, label, cssVar, sample, prefs, change, load }) {
-  const main = () => prefs()[key];
-  const extra = () => prefs().fontFallbacks[key] ?? [];
-  const setExtra = (list) => { change({ fontFallbacks: { ...prefs().fontFallbacks, [key]: list } }); draw(); };
-  const chain = el('div', { className: 'chips' });
-  const preview = el('div', { className: 'font-sample', textContent: sample });
-  preview.style.fontFamily = `var(${cssVar})`;
-
-  const remove = (name, act) => {
-    const button = el('button', { type: 'button', className: 'btn', textContent: '×', title: `Убрать ${name}`, onclick: act });
-    button.setAttribute('aria-label', button.title);
-    return button;
-  };
-  const open = (title, value, pick) => openFonts({ key, title, value, sample, load, pick });
-
-  function draw() {
-    const first = el('button', { type: 'button', className: 'btn', textContent: main() || 'из темы' });
-    first.onclick = () => open(label, main(), (name) => { change({ [key]: name }); draw(); });
-    const parts = [el('span', { className: 'joined' }, first, ...(main() ? [remove(main(), () => { change({ [key]: '' }); draw(); })] : []))];
-    extra().forEach((name, i) => {
-      const button = el('button', { type: 'button', className: 'btn', textContent: name });
-      button.onclick = () => open(`${label}: fallback`, name, (next) => setExtra(unique(extra().map((f, k) => (k === i ? next : f)))));
-      parts.push('→', el('span', { className: 'joined' }, button, remove(name, () => setExtra(extra().filter((_, k) => k !== i)))));
-    });
-    const add = el('button', { type: 'button', className: 'btn', textContent: '+ fallback' });
-    add.onclick = () => open(`${label}: fallback`, '', (name) => setExtra(unique([...extra(), name])));
-    chain.replaceChildren(...parts, add);
-  }
-  draw();
-  return el('div', {}, el('div', { className: 'line' }, el('span', { textContent: label }), chain), preview);
-}
+/** Settings where only fixed-width fonts are listed; kept while the page is open. */
+const fixedOnly = signal(new Set(['fontMono']));
+/** The font family the open dialog shows its sample in. */
+const tried = signal('');
 
 const unique = (names) => [...new Set(names.filter(Boolean))];
 
-function openFonts({ key, title, value, sample, load, pick }) {
-  const preview = el('div', { className: 'font-sample', textContent: sample });
-  const buttons = [['все', false], ['mono', true]].map(([textContent, fixed]) => el('button', {
-    type: 'button', className: 'btn', textContent,
-    onclick: () => { if (fixed) fixedOnly.add(key); else fixedOnly.delete(key); press(); again(); },
-  }));
-  const press = () => buttons.forEach((b, i) => b.setAttribute('aria-pressed', String(Boolean(i) === fixedOnly.has(key))));
-  press();
-  const again = openPicker({
-    title, value, pick, bar: buttons, foot: preview, free: true, placeholder: 'Имя шрифта',
-    onMark: (name) => { preview.style.fontFamily = fontStack(key, name); },
-    load: async (query) => {
-      const { html, found, total } = await load(query, fixedOnly.has(key));
-      return { html, note: total ? `${found} из ${total}` : 'Список шрифтов недоступен (нужен fc-list). Введите имя и нажмите Enter.' };
+/** One font setting: the main font, then the fonts used for characters it lacks. Every choice is made in a dialog on top. */
+export function FontField({ name, label, sample }) {
+  const main = prefs.value[name];
+  const extra = prefs.value.fontFallbacks[name] ?? [];
+  const setExtra = (list) => changePrefs({ fontFallbacks: { ...prefs.value.fontFallbacks, [name]: list } });
+  const open = (title, value, pick) => openFonts({ name, title, value, sample, pick });
+  const remove = (font, act) => html`<button type="button" class="btn" title=${`Убрать ${font}`} aria-label=${`Убрать ${font}`} onClick=${act}>×</button>`;
+  return html`
+    <div>
+      <div class="line">
+        <span>${label}</span>
+        <div class="chips">
+          <span class="joined">
+            <button type="button" class="btn" onClick=${() => open(label, main, (font) => changePrefs({ [name]: font }))}>${main || 'из темы'}</button>
+            ${main && remove(main, () => changePrefs({ [name]: '' }))}
+          </span>
+          ${extra.map((font, i) => html`
+            → <span class="joined">
+              <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, font, (next) => setExtra(unique(extra.map((f, k) => (k === i ? next : f)))))}>${font}</button>
+              ${remove(font, () => setExtra(extra.filter((_, k) => k !== i)))}
+            </span>`)}
+          <button type="button" class="btn" onClick=${() => open(`${label}: fallback`, '', (font) => setExtra(unique([...extra, font])))}>+ fallback</button>
+        </div>
+      </div>
+      <div class="font-sample" style=${{ fontFamily: `var(${FONT_VARS[name]})` }}>${sample}</div>
+    </div>`;
+}
+
+const Sample = ({ text }) => html`<div class="font-sample" style=${{ fontFamily: tried.value }}>${text}</div>`;
+
+function openFonts({ name, title, value, sample, pick }) {
+  const choice = (label, fixed, again) => {
+    const press = () => {
+      const next = new Set(fixedOnly.value);
+      if (fixed) next.add(name); else next.delete(name);
+      fixedOnly.value = next;
+      again();
+    };
+    return html`<button type="button" class="btn" aria-pressed=${String(fixed === fixedOnly.value.has(name))} onClick=${press}>${label}</button>`;
+  };
+  openPicker({
+    title, value, pick, free: true, placeholder: 'Имя шрифта',
+    bar: (again) => [choice('все', false, again), choice('mono', true, again)],
+    foot: () => html`<${Sample} text=${sample} />`,
+    onMark: (font) => { tried.value = fontStack(name, font); },
+    load: async (q) => {
+      const { html: rows, found, total } = await api('/api/fonts', { q, ...(fixedOnly.value.has(name) && { fixed: 1 }) });
+      return { html: rows, note: total ? `${found} из ${total}` : 'Список шрифтов недоступен (нужен fc-list). Введите имя и нажмите Enter.' };
     },
   });
 }

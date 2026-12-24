@@ -1,0 +1,91 @@
+/** Search over the text of the project: the form in the header and the excerpts it finds. */
+import { html, effect, signal, untracked, useLayoutEffect, useSignal } from './preact.mjs';
+import { api } from './api.mjs';
+import { go, place, rowHeight, shown, status } from './state.mjs';
+import { rowHtml } from './vlist.mjs';
+
+const MORE_LINES = 20;
+
+const form = { q: signal(''), case: signal(false), word: signal(false), here: signal(false) };
+let input;
+
+// Going back to a search brings its words back too.
+effect(() => {
+  const at = place.value;
+  if (!at.q) return;
+  form.q.value = at.q;
+  form.case.value = Boolean(at.case);
+  form.word.value = Boolean(at.word);
+  form.here.value = Boolean(at.p);
+});
+
+function submit() {
+  const q = form.q.value;
+  if (!q.trim()) return;
+  const here = form.here.value && (shown.value.path ?? shown.value.query?.p);
+  go({ q, ...(form.case.value && { case: true }), ...(form.word.value && { word: true }), ...(here && { p: here }) });
+}
+
+/** Puts the cursor into the search field, for one file or for all. */
+export function focusSearch(here) {
+  form.here.value = here;
+  input.focus();
+  input.select();
+}
+
+export function SearchForm() {
+  const option = (key, label, title) => html`
+    <button class="btn" type="button" title=${title} aria-pressed=${String(form[key].value)}
+      onClick=${() => { form[key].value = !form[key].value; if (untracked(() => shown.value.query)) submit(); }}>${label}</button>`;
+  return html`
+    <form class="find" onSubmit=${(event) => { event.preventDefault(); submit(); }}>
+      <input class="input" type="search" placeholder="Поиск по тексту (Ctrl+Shift+F)" autocomplete="off" spellcheck=${false}
+        ref=${(el) => { if (el) input = el; }} value=${form.q.value} onInput=${(event) => { form.q.value = event.target.value; }} />
+      ${option('case', 'Aa', 'Учитывать регистр')}
+      ${option('word', 'W', 'Слово целиком')}
+      ${option('here', 'в файле', 'Только этот файл (Ctrl+F)')}
+    </form>`;
+}
+
+export function Hits({ found, top, view }) {
+  useLayoutEffect(() => { view().scrollTop = top; }, []);
+  return html`<div class="hits">${found.files.map((file) => html`<${FileCard} key=${file.path} file=${file} />`)}</div>`;
+}
+
+function FileCard({ file }) {
+  return html`
+    <section class="file">
+      <h2 onClick=${() => go({ p: file.path, l: file.hunks[0].hits[0] })}>${file.path}</h2>
+      ${file.hunks.map((hunk) => html`<${Hunk} key=${hunk.from} file=${file} hunk=${hunk} />`)}
+    </section>`;
+}
+
+/** One excerpt. A click on a line opens the file there; the bars above and below show more of it. */
+function Hunk({ file, hunk }) {
+  const part = useSignal({ from: hunk.from, rows: hunk.rows });
+  const busy = useSignal(false);
+  const { from, rows } = part.value;
+  const to = from + rows.length;
+  const more = async (start, count, join) => {
+    busy.value = true;
+    try {
+      const page = await api('/api/lines', { p: file.path, from: start, count });
+      part.value = join(page.rows);
+    } catch (error) {
+      status.value = error.message;
+    }
+    busy.value = false;
+  };
+  const up = () => { const start = Math.max(0, from - MORE_LINES); return more(start, from - start, (next) => ({ from: start, rows: [...next, ...rows] })); };
+  const down = () => more(to, MORE_LINES, (next) => ({ from, rows: [...rows, ...next] }));
+  return html`
+    <div class="hunk">
+      ${from > 0 && html`<button type="button" class="more" disabled=${busy.value} onClick=${up}>↑ ещё</button>`}
+      <div class="rows" data-lang=${file.lang} style=${{ '--row-h': `${rowHeight.value}px`, '--gutter-w': `${String(file.lines).length + 3}ch` }}>
+        ${rows.map((row, k) => html`
+          <div key=${from + k} class=${hunk.hits.includes(from + k) ? 'row hit' : 'row'} dangerouslySetInnerHTML=${{ __html: rowHtml(from + k + 1, row) }}
+            onClick=${() => { if (getSelection().isCollapsed) go({ p: file.path, l: from + k }); }}></div>`)}
+      </div>
+      ${to < file.lines && html`<button type="button" class="more" disabled=${busy.value} onClick=${down}>↓ ещё</button>`}
+    </div>`;
+}

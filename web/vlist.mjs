@@ -92,10 +92,10 @@ export class VirtualList {
     this.draw();
   }
 
-  /** Shows `row` at the top; with `mark`, a line from 0, a third of the way down and that line marked. */
-  goTo(row, mark = -1) {
+  /** Shows `row` at the top, or a third of the way down with `lower`. The line `mark`, from 0, stands out. */
+  goTo(row, mark = -1, lower = mark >= 0) {
     this.target = mark;
-    const lead = mark >= 0 ? this.geometry.view / 3 : 0;
+    const lead = lower && mark >= 0 ? this.geometry.view / 3 : 0;
     this.el.scrollTop = this.geometry.moveTo(row * this.rowHeight - lead);
     for (const [i, box] of this.shown) this.fill(box, i);
     this.draw();

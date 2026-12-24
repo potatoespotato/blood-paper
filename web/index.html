@@ -8,32 +8,5 @@
 <link rel="stylesheet" href="/web/app.css">
 <script type="module" src="/web/app.mjs"></script>
 </head>
-<body>
-<header class="top">
-  <button class="btn" id="toggle-files" title="Файлы (Ctrl+B)">files</button>
-  <span class="crumb" id="crumb"></span>
-  <form class="find" id="find">
-    <input class="input" id="q" type="search" placeholder="Поиск по тексту (Ctrl+Shift+F)" autocomplete="off" spellcheck="false">
-    <button class="btn" type="button" id="opt-case" title="Учитывать регистр" aria-pressed="false">Aa</button>
-    <button class="btn" type="button" id="opt-word" title="Слово целиком" aria-pressed="false">W</button>
-    <button class="btn" type="button" id="opt-here" title="Только этот файл (Ctrl+F)" aria-pressed="false">в файле</button>
-  </form>
-  <span class="page-bar" id="page-bar" hidden>
-    <label id="trust-label"><input type="checkbox" id="trust"> <span></span></label>
-    <button class="btn" id="as-code" type="button" aria-pressed="false">код</button>
-  </span>
-  <a class="btn" id="open-raw" target="_blank" rel="noopener" hidden>raw</a>
-  <button class="btn" id="open-settings" title="Настройки (,)">prefs</button>
-</header>
-<main class="layout">
-  <nav class="side" id="files">
-    <input class="input" id="filter" type="search" placeholder="Имя файла (Ctrl+P)" autocomplete="off" spellcheck="false">
-    <div class="tree" id="tree"></div>
-  </nav>
-  <section class="view" id="view" tabindex="-1"></section>
-  <nav class="side side--toc" id="toc" hidden></nav>
-</main>
-<footer class="status"><button class="btn" id="lang" title="Сменить язык подсветки" hidden></button><span id="status"></span></footer>
-<dialog class="settings" id="settings"></dialog>
-</body>
+<body></body>
 </html>
