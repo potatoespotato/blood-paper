@@ -14,7 +14,8 @@ pub struct FileHits { pub path: str, pub lang: str, pub lines: u64, pub hunks: V
 @derive(std.Json)
 pub struct Found { pub files: Vec<FileHits>, pub hits: u64, pub partial: bool }
 
-pub struct Query { pub needle: str, pub case_sensitive: bool, pub word: bool }
+/// `source` searches files as they are, not as they are shown.
+pub struct Query { pub needle: str, pub case_sensitive: bool, pub word: bool, pub source: bool = false }
 
 priv fn word_byte(s: [u8], i: u64) -> bool { i < s.len() && is_word(s[i]) }
 
@@ -96,7 +97,7 @@ pub fn search(mut docs: Vec<Doc>, root: str, paths: Vec<str>, q: Query, rules: R
         if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
         let limit = MAX_HITS - found.hits
         try {
-            let t = locate(root, path, rules)?
+            let t = locate(root, path, rules, q.source)?
             if open_at(docs, t) is .Some(i) {
                 add_hits(mut found, mut docs[i], path, q, limit)
             } else {

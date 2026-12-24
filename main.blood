@@ -18,7 +18,7 @@ struct Problem { error: str }
 struct Files { root: str, files: Vec<str> }
 
 @derive(std.Json)
-struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64 }
+struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64, pretty: bool, pretty_error: str }
 
 @derive(std.Json)
 struct Page { rev: str, from: u64, rows: Vec<str>, nums: Vec<u64>, cont: bool }
@@ -56,6 +56,9 @@ priv fn param(req: http.Request, name: str) -> str {
 }
 
 priv fn number(req: http.Request, name: str) -> u64 { std.num.parse_u64(param(req, name)) ?? 0 }
+
+/// Whether the text is wanted as it is in the file, not laid out.
+priv fn as_source(req: http.Request) -> bool { param(req, "source") == "1" }
 
 /// The folder a request is about, without links; empty when there is none.
 priv fn root_of(req: http.Request) -> str needs { std.sys.Fs } { open_root(param(req, "root")) }
@@ -146,11 +149,11 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 s.root = root.clone()
                 http.Response.json(200, Files { root: root.clone(), files: s.files.clone() })
             } } },
-            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
-            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
-            6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
+            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
+            6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             7 => st.with { mut s => {
-                let q = Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1" }
+                let q = Query { needle: param(req, "q"), case_sensitive: param(req, "case") == "1", word: param(req, "word") == "1", source: as_source(req) }
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
@@ -204,13 +207,13 @@ priv fn asset(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     http.Response.bytes(200, std.bytes.of_str(text)).with_content_type(mime_of(name)).with_header("Content-Security-Policy", CSP)
 }
 
-priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
+priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
     if kind_of(path) == "image" {
         let rev = rev_of(root, path, rules)
         if rev.len() == 0 { return refuse(404, "file not found") }
-        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0 })
+        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0, pretty: false, pretty_error: "" })
     }
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 { s.docs[last].wrap_to(wrap) }
     let d = s.docs[last]
@@ -220,11 +223,12 @@ priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rule
         path: path.clone(), kind: kind_of(path), lang: d.lang.id.clone(), rev: d.rev.clone(),
         lines: d.lines(), width: d.width, bytes: d.text.len(), pattern: pattern_of(path), auto: lang_of(path).id, dir,
         rows: if wrap > 0 { d.tops[d.lines()] } else { d.lines() }, at: if wrap > 0 { d.tops[first] } else { first },
+        pretty: d.pretty, pretty_error: d.pretty_error.clone(),
     })
 }
 
-priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 {
         s.docs[last].wrap_to(wrap)
@@ -240,8 +244,8 @@ priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u6
     http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows, nums: [], cont: false })
 }
 
-priv fn part(mut s: State, root: str, path: str, n: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
-    try { open_doc(mut s.docs, root, path, rules)? } catch { e => return why(e) }
+priv fn part(mut s: State, root: str, path: str, n: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if s.docs[last].parts.len() == 0 { s.docs[last].parts = if kind_of(path) == "diagram" { [render_diagram(s.docs[last].text)] } else { render_md(s.docs[last].text, rules.own) } }
     let parts = s.docs[last].parts.len()
