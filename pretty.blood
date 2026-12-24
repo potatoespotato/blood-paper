@@ -8,9 +8,14 @@ const SPACES: str = "                                                           
 
 /// Whether the file is shown laid out: JSON or JavaScript named like `*.min.js`, or with very long lines.
 pub fn wants_pretty(path: str, lang: Lang, text: str) -> bool {
+    (lang.id == "json" || lang.id == "javascript") && looks_minified(path, text)
+}
+
+/// What `wants_pretty` asks of the file itself. A search tries this first: finding out the language takes longer.
+pub fn looks_minified(path: str, text: str) -> bool {
     let ext = ext_of(path)
     // One record per line is the point of these.
-    if !(lang.id == "json" || lang.id == "javascript") || ext == "ndjson" || ext == "jsonl" { return false }
+    if ext == "ndjson" || ext == "jsonl" { return false }
     if (ext == "json" || ext == "js" || ext == "mjs" || ext == "cjs") && std.text.ascii_lower_str(base_name(path)).ends_with(".min.${ext}") { return true }
     let bytes = std.bytes.of_str(text)
     let n = bytes.len()

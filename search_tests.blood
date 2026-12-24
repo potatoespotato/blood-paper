@@ -226,3 +226,35 @@ test "the shown part ends at a whole character and before the line ending" {
     assert d.shown_line(0) == "x".repeat(3999)
     assert d.html(0, 2, []) == ["${"x".repeat(3999)}<span class=\"cut\"> … 12 bytes</span>", "z".repeat(4000)]
 }
+
+test "binary files are left out, however long, and a zero byte far into a text is not one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let long = ""
+        for _ in 0..3000 { long.push("text\n") }
+        std.sys.write_text(t.join("short.bin"), "needle\0")?
+        std.sys.write_text(t.join("long.bin"), "needle\0$long")?
+        std.sys.write_text(t.join("late.txt"), "needle\n$long\0")?
+        let docs: Vec<Doc> = []
+        let found = search(mut docs, root, ["short.bin", "long.bin", "late.txt"], any_case("needle"), no_rules())
+        assert found.files.len() == 1 && found.files[0].path == "late.txt"
+    }
+}
+
+test "minified text of a language set by the user is searched as shown" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let row = ""
+        for _ in 0..300 { row.push("1,") }
+        std.sys.write_text(t.join("a.conf"), "[${row}{\"needle\":1}]")?
+        let docs: Vec<Doc> = []
+        let rules = Rules.parse("{\"languages\":{\"*.conf\":\"json\"}}")
+        let found = search(mut docs, root, ["a.conf"], any_case("needle"), rules)
+        assert found.files[0].lang == "json" && found.files[0].lines > 300
+        assert search(mut docs, root, ["a.conf"], any_case("needle"), no_rules()).files[0].lines == 1
+    }
+}

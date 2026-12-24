@@ -152,19 +152,24 @@ priv fn line_of(d: Doc, at: u64) -> u64 {
 }
 
 pub fn find_in(mut d: Doc, q: Query, limit: u64) -> (Vec<Hunk>, u64) {
+    let at = matches(d.text, q, limit)
+    let count = at.len()
+    (hunks_of(mut d, at, q.needle.len()), count)
+}
+
+/// Every match in `text` as an offset, up to `limit` of them. Folding keeps the length.
+priv fn matches(text: str, q: Query, limit: u64) -> Vec<u64> {
     let needle = std.bytes.Bytes.new()
     needle.push_str(q.needle)
-    let at = if q.case_sensitive {
-        offsets(std.bytes.of_str(d.text), needle, q.word, limit)
+    if q.case_sensitive {
+        offsets(std.bytes.of_str(text), needle, q.word, limit)
     } else {
         fold(mut needle)
         let hay = std.bytes.Bytes.new()
-        hay.push_str(d.text)
+        hay.push_str(text)
         fold(mut hay)
         offsets(hay, needle, q.word, limit)
     }
-    let count = at.len()
-    (hunks_of(mut d, at, needle.len()), count)
 }
 
 /// Searches `paths` in order until the hit limit or the time budget is reached.
@@ -177,22 +182,32 @@ pub fn search(mut docs: Vec<Doc>, root: str, paths: Vec<str>, q: Query, rules: R
         if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
         let limit = MAX_HITS - found.hits
         try {
-            let t = locate(root, path, rules, q.source)?
-            if open_at(docs, t) is .Some(i) {
-                add_hits(mut found, mut docs[i], path, q, limit)
-            } else {
-                let d = read_doc(move t, rules)?
-                add_hits(mut found, mut d, path, q, limit)
+            let PlainFile { full, stat } = find_file(root, path)?
+            if docs.any({ d => d.path == full }) {
+                if open_at(docs, locate(root, path, rules, q.source)?) is .Some(i) {
+                    let at = matches(docs[i].text, q, limit)
+                    add_hits(mut found, mut docs[i], path, q, at)
+                    continue
+                }
             }
+            let text = read_text(full, stat.len)?
+            // Text that may be laid out has to be searched as it is shown.
+            let as_is = q.source || !looks_minified(path, text)
+            let at: Vec<u64> = if as_is { matches(text, q, limit) } else { [] }
+            // Most files end here, before their language and lines are worked out.
+            if as_is && at.len() == 0 { continue }
+            let d = Doc.view(full, "", rules.lang(path), rules.own, move text, q.source, MAX_FILE)
+            if !as_is { at = matches(d.text, q, limit) }
+            add_hits(mut found, mut d, path, q, at)
         } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
     }
     found
 }
 
-priv fn add_hits(mut found: Found, mut d: Doc, path: str, q: Query, limit: u64) {
-    let (hunks, count) = find_in(mut d, q, limit)
-    if count == 0 { return }
-    found.hits += count
+priv fn add_hits(mut found: Found, mut d: Doc, path: str, q: Query, at: Vec<u64>) {
+    if at.len() == 0 { return }
+    let hunks = hunks_of(mut d, at, q.needle.len())
+    found.hits += at.len()
     if found.hits >= MAX_HITS { found.partial = true }
     found.files.push(FileHits { path: path.clone(), lang: d.lang.id.clone(), lines: d.lines(), hunks })
 }
