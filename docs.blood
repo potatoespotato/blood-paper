@@ -125,26 +125,46 @@ pub fn rev_of(root: str, rel: str, rules: Rules) -> str needs { std.sys.Fs } {
 
 pub enum OpenError { Missing, TooBig, Binary }
 
-/// Moves the document for `rel` to the end of `docs`, reading it again when the file or its language has changed.
-pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { std.sys.Fs } fails { OpenError } {
+/// A file that may be shown, and how: all that decides whether an open document still fits.
+pub struct Target { pub full: str, pub lang: Lang, pub rev: str }
+
+/// Finds the file for `rel` without reading it.
+pub fn locate(root: str, rel: str, rules: Rules) -> Target needs { std.sys.Fs } fails { OpenError } {
     let .Some(full) = inside(root, rel) else { fail OpenError.Missing }
     let stat = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
     if stat.kind != std.sys.FileKind.File { fail OpenError.Missing }
     if stat.len > MAX_FILE { fail OpenError.TooBig }
     let lang = rules.lang(rel)
     let rev = revision(stat, lang, rules)
-    for i in 0..docs.len() {
-        if docs[i].path == full {
-            let d = docs.remove(i) ?? break
-            if d.rev == rev { docs.push(move d); return }
-            break
-        }
-    }
+    Target { full, lang: move lang, rev }
+}
+
+/// Where the document for `t` is in `docs`, unless the file or its language has changed.
+pub fn open_at(docs: Vec<Doc>, t: Target) -> Option<u64> {
+    for i in 0..docs.len() { if docs[i].path == t.full && docs[i].rev == t.rev { return .Some(i) } }
+    .None
+}
+
+pub fn read_doc(move t: Target, rules: Rules) -> Doc needs { std.sys.Fs } fails { OpenError } {
+    let Target { full, lang, rev } = move t
     let bytes = try { std.sys.Fs.read(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
     let head = std.num.min(bytes.len(), 8192)
     if std.bytes.find_byte(bytes, 0, head, 0) < head { fail OpenError.Binary }
+    Doc.new(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes))
+}
+
+/// Moves the document for `rel` to the end of `docs`, reading it again when the file or its language has changed.
+pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { std.sys.Fs } fails { OpenError } {
+    let t = locate(root, rel, rules)?
+    if open_at(docs, t) is .Some(i) {
+        let d = docs.remove(i) ?? fail OpenError.Missing
+        docs.push(move d)
+        return
+    }
+    docs.retain({ d => d.path != t.full })
+    let d = read_doc(move t, rules)?
     if docs.len() >= OPEN_DOCS { let _oldest = docs.remove(0) ?? fail OpenError.Missing }
-    docs.push(Doc.new(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes)))
+    docs.push(move d)
 }
 
 /// Files under `root` that Git does not ignore, relative to it.
