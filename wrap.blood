@@ -4,7 +4,7 @@ namespace paper
 
 const TAB: u64 = 4
 /// Colors reach this far into one line; the rest of it is shown plain.
-const COLORED: u64 = 65_536
+pub const COLORED: u64 = 65_536
 const MIN_COLS: u64 = 20
 const MAX_COLS: u64 = 1000
 

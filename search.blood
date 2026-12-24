@@ -2,6 +2,8 @@ namespace paper
 
 pub const CONTEXT: u64 = 2
 const MAX_HITS: u64 = 500
+/// How many bytes are shown on each side of a match that is far into a long line.
+const SIDE: u64 = 80
 const BUDGET_NS: u64 = 2_000_000_000
 
 /// Consecutive lines around one or more matches. `from` counts from 0.
@@ -55,9 +57,73 @@ pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
             i += 1
         }
         let to = std.num.min(last + CONTEXT + 1, d.lines())
-        out.push(Hunk { from, rows: d.html(from, to, marks), hits: hit_lines })
+        out.push(Hunk { from, rows: excerpt(mut d, from, to, marks), hits: hit_lines })
     }
     out
+}
+
+/// Lines `from..to` as HTML with every match in sight: a line with a match past its shown part is given in pieces.
+priv fn excerpt(mut d: Doc, from: u64, to: u64, marks: Vec<Vec<Hit>>) -> Vec<str> {
+    let lx = d.state_at(from)
+    let rows: Vec<str> = []
+    for i in from..to {
+        let hits: Vec<Hit> = if i - from < marks.len() { marks[i - from] } else { [] }
+        rows.push(if all_shown(d, i, hits) { d.row(i, mut lx, hits) } else { row_pieces(mut d, i, mut lx, hits) })
+    }
+    rows
+}
+
+priv fn all_shown(d: Doc, i: u64, hits: Vec<Hit>) -> bool {
+    let base = d.starts[i]
+    let size = d.line_end(i) - base
+    if hits.len() == 0 || size <= MAX_SHOWN { return true }
+    // Matches come in order, so the last one reaches furthest.
+    base + std.num.min(hits[hits.len() - 1].end, size) <= d.text.floor_char_boundary(base + MAX_SHOWN)
+}
+
+/// The text around each match of line `i`, with the number of bytes left out in between.
+/// Only the parts in use are copied: the line may be the whole file.
+priv fn row_pieces(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
+    d.prepare()
+    let base = d.starts[i]
+    let size = d.line_end(i) - base
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let scratch: Vec<Token> = []
+    let last = std.num.min(hits[hits.len() - 1].end + SIDE, size)
+    let head = d.text[base..d.text.floor_char_boundary(base + std.num.min(COLORED, last))].clone()
+    // The next line must start in the state `state_at` gives it, which reads only the shown part.
+    let own = lx
+    lex(mut own, d.grammar[0], head, mut spans, mut tokens)
+    lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
+    let out = std.bytes.Bytes.new()
+    let done: u64 = 0
+    let h: u64 = 0
+    let t: u64 = 0
+    while h < hits.len() {
+        let start = std.num.min(hits[h].start, size)
+        let a = std.num.max(done, d.text.floor_char_boundary(base + if start > SIDE { start - SIDE } else { 0 }) - base)
+        let b = a
+        let inside: Vec<Hit> = []
+        // Matches whose surroundings touch share a piece.
+        while h < hits.len() && (inside.len() == 0 || hits[h].start <= b + SIDE) {
+            b = d.text.floor_char_boundary(base + std.num.min(hits[h].end + SIDE, size)) - base
+            inside.push(Hit { start: std.num.min(hits[h].start, size) - a, end: std.num.min(hits[h].end, size) - a })
+            h += 1
+        }
+        if a > done { out.push_str("<span class=\"cut\">… ${a - done} bytes </span>") }
+        while t < tokens.len() && tokens[t].end <= a { t += 1 }
+        let colors: Vec<Token> = []
+        let j = t
+        while j < tokens.len() && tokens[j].start < b {
+            colors.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone() })
+            j += 1
+        }
+        push_line(mut out, d.text[base + a..base + b].clone(), colors, inside)
+        done = b
+    }
+    if done < size { out.push_str("<span class=\"cut\"> … ${size - done} bytes</span>") }
+    out.to_str() ?? ""
 }
 
 /// The line that holds byte `at`.
