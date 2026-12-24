@@ -19,5 +19,3 @@ export async function api(path, params = {}, options) {
 }
 
 export const post = (path, body) => api(path, {}, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-
-export const rawUrl = (path) => `/raw?${new URLSearchParams({ p: path })}`;

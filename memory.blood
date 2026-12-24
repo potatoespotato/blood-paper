@@ -1,0 +1,91 @@
+/// Remembers which folders were open and where the user was in each.
+namespace paper
+
+const MAX_FOLDERS: u64 = 30
+
+/// One folder: the last file shown in it, and how far it was scrolled: `line` for code, `top` in pixels for pages.
+@derive(std.Json, std.Eq)
+pub struct Seen { pub root: str, pub path: str, pub line: u64, pub top: u64 }
+
+/// `folders` has the latest first. `files` tells whether the file panel is open.
+@derive(std.Json)
+pub struct Memory { pub folders: Vec<Seen>, pub files: bool }
+
+@derive(std.Json)
+struct Visit { root: str, path: str, line: u64, top: u64, files: bool }
+
+@derive(std.Json)
+struct Dirs { path: str, up: str, dirs: Vec<str> }
+
+/// Text that is not a saved state counts as none.
+pub fn Memory.parse(text: str) -> Memory {
+    try { std.json.decode<Memory>(text)? } catch { std.json.Bad { .. } => Memory { folders: [], files: true } }
+}
+
+/// Moves the folder to the front. A visit without a file keeps the file known before.
+pub fn Memory.note(mut m: Memory, move seen: Seen) {
+    let now = move seen
+    let others: Vec<Seen> = []
+    for f in m.folders {
+        if f.root != now.root { others.push(f.clone()) } else if now.path.len() == 0 { now = f.clone() }
+    }
+    m.folders = [now]
+    for f in others { if m.folders.len() < MAX_FOLDERS { m.folders.push(f.clone()) } }
+}
+
+priv fn read_memory(file: str) -> Memory needs { std.sys.Fs } { Memory.parse(std.sys.Fs.read_text(file) ?? "") }
+
+/// The saved state without folders that are gone; the file keeps them, a disk may only be away.
+priv fn known_places(file: str) -> http.Response needs { std.sys.Fs } {
+    let m = read_memory(file)
+    m.folders.retain({ f => is_dir(f.root) })
+    http.Response.json(200, m)
+}
+
+priv fn save_visit(req: http.Request, file: str) -> http.Response needs { std.sys.Fs } {
+    if !(req.header("Content-Type") ?? "").starts_with("application/json") { return refuse(415, "expected JSON") }
+    let text = std.bytes.to_str(req.body_bytes()) ?? ""
+    let v = try { std.json.decode<Visit>(text)? } catch { std.json.Bad { .. } => return refuse(422, "invalid JSON") }
+    if !v.root.starts_with("/") { return refuse(422, "not a full path") }
+    let m = read_memory(file)
+    m.files = v.files
+    m.note(Seen { root: v.root.clone(), path: v.path.clone(), line: v.line, top: v.top })
+    write_whole(file, std.bytes.of_str(std.json.encode(m)))
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == std.sys.FileKind.Dir } catch { std.sys.IoError { .. } => false }
+}
+
+/// A path as the user types it: `~` is `home`.
+pub fn typed_path(path: str, home: str) -> str {
+    if path.len() == 0 || path == "~" { return home.clone() }
+    if path.starts_with("~/") { return std.path.join(home, path[2..path.len()].clone()) }
+    path.clone()
+}
+
+/// The folders in `path`, links to folders among them.
+priv fn list_dirs(path: str) -> http.Response needs { std.sys.Fs } {
+    let full = if path.starts_with("/") { std.sys.Fs.resolve(path) ?? "" } else { "" }
+    if full.len() == 0 || !is_dir(full) { return refuse(404, "folder not found") }
+    let entries = try { std.sys.Fs.list(full)? } catch { std.sys.IoError { .. } => return refuse(403, "folder cannot be read") }
+    let dirs: Vec<str> = []
+    for e in entries {
+        if e.kind == .Dir || (e.kind == .Symlink && is_dir(std.path.join(full, e.name))) { dirs.push(e.name.clone()) }
+    }
+    dirs.sort_by_key({ d => folded(d) })
+    http.Response.json(200, Dirs { path: full.clone(), up: std.path.parent(full) ?? "", dirs })
+}
+
+/// Written beside the target and renamed, so a crash never leaves half a file.
+priv fn write_whole(file: str, bytes: [u8]) -> http.Response needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(std.path.parent(file)?)?
+        std.sys.Fs.write("$file.new", bytes.to_vec())?
+        std.sys.Fs.rename("$file.new", file)?
+        json_text("{\"ok\":true}")
+    } catch {
+        std.sys.IoError { kind, path } => refuse(500, "$path: $kind"),
+        NotFound { .. } => refuse(500, "no folder for $file"),
+    }
+}

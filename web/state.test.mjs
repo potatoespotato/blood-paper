@@ -1,27 +1,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstPlace, go, place, remember, readScroll } from './state.mjs';
+import { firstPlace, go, place, remember, readScroll, root } from './state.mjs';
 import { foldersOf, treeOf } from './tree.mjs';
 import { groupsWith } from './settings.mjs';
+import { split, wanted } from './folders.mjs';
 
 const entries = [];
 globalThis.history = { pushState: (state) => entries.push(state), replaceState: (state) => { entries[entries.length - 1] = state; } };
 
 test('a tab starts where the address says, then where it was, then where the server says', () => {
-  assert.deepEqual(firstPlace('?p=docs%2Fa+b.md', { p: 'old' }, 'start'), { p: 'docs/a b.md' });
-  assert.deepEqual(firstPlace('', { p: 'old', top: 5 }, 'start'), { p: 'old', top: 5 });
-  assert.deepEqual(firstPlace('', null, 'start'), { p: 'start' });
-  assert.deepEqual(firstPlace('', null, ''), {});
+  const seen = [{ root: '/last', path: 'x.md', line: 3, top: 0 }, { root: '/new', path: '', line: 0, top: 0 }];
+  const before = { root: '/old', p: 'old', top: 5 };
+  assert.deepEqual(firstPlace('?root=%2Fa&p=docs%2Fa+b.md', before, seen), { root: '/a', p: 'docs/a b.md' });
+  assert.deepEqual(firstPlace('?root=%2Flast', before, seen), { root: '/last', p: 'x.md', line: 3, top: 0 });
+  assert.deepEqual(firstPlace('?root=%2Fnew', before, seen), { root: '/new' });
+  assert.deepEqual(firstPlace('', before, seen), before);
+  assert.deepEqual(firstPlace('', null, seen), { root: '/last', p: 'x.md', line: 3, top: 0 });
+  assert.deepEqual(firstPlace('', null, []), {});
 });
 
 test('leaving a place keeps how far it was scrolled, and the same place is not entered twice', () => {
   entries.push({});
   readScroll(() => ({ line: 40 }));
+  root.value = '/r';
   go({ p: 'a' });
   go({ p: 'a' });
   go({ q: 'x', word: true });
-  assert.deepEqual(entries, [{ line: 40 }, { p: 'a', line: 40 }, { q: 'x', word: true }]);
-  assert.deepEqual(place.value, { q: 'x', word: true });
+  assert.deepEqual(entries, [{ line: 40 }, { root: '/r', p: 'a', line: 40 }, { root: '/r', q: 'x', word: true }]);
+  assert.deepEqual(place.value, { root: '/r', q: 'x', word: true });
   remember();
   assert.equal(entries.at(-1).line, 40);
 });
@@ -40,4 +46,17 @@ test('own groups stand after their family', () => {
   assert.equal(all[all.indexOf('variable.reference') + 1], 'variable.self');
   assert.equal(all.filter((g) => g === 'variable.self').length, 1);
   assert.ok(!all.includes('bad group'));
+});
+
+test('typed text is a folder to look in and a name to look for', () => {
+  assert.deepEqual(split('/home/me/pa'), { dir: '/home/me/', name: 'pa' });
+  assert.deepEqual(split('~/code/'), { dir: '~/code/', name: '' });
+  assert.deepEqual(split('pap'), { dir: '', name: 'pap' });
+});
+
+test('hidden folders are listed only when asked for', () => {
+  assert.deepEqual(wanted(['.git', 'Docs', 'src'], ''), ['Docs', 'src']);
+  assert.deepEqual(wanted(['.git', 'Docs', 'src'], 'do'), ['Docs']);
+  assert.deepEqual(wanted(['.git', 'Docs', 'src'], '.'), ['.git']);
+  assert.deepEqual(wanted(['a-pro', 'pro', 'pro-2'], 'pro'), ['pro', 'pro-2', 'a-pro']);
 });

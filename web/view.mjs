@@ -1,7 +1,6 @@
 /** Shows the current place: a file as a page, a picture or code, or the results of a search. */
 import { html, computed, effect, signal, untracked } from './preact.mjs';
-import { api } from './api.mjs';
-import { changePrefs, follow, go, place, prefs, readScroll, remember, rowHeight, rulesSaved, shown, status, toc } from './state.mjs';
+import { ask, changePrefs, filesOpen, follow, foldersOpen, go, openFolder, place, prefs, readScroll, remember, root, rowHeight, rulesSaved, saveVisit, shown, status, toc } from './state.mjs';
 import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
 import { Hits } from './search.mjs';
@@ -39,35 +38,40 @@ const fail = (error) => {
   put({ note: error.message });
 };
 
+const folderName = () => root.value.split('/').pop() || root.value || 'paper';
+
 async function navigate(at) {
   const mine = ++turn;
   loading = true;
   try {
+    if (!at.root) foldersOpen.value = true;
+    else if (!await openFolder(at.root, () => mine === turn)) return;
     if (at.q) await showSearch(at, mine);
     else if (at.p) await showFile(at, mine);
     else {
       shown.value = {};
       toc.value = null;
       status.value = '';
-      document.title = 'paper';
-      put({ note: 'Выберите файл слева или начните поиск.' });
+      document.title = folderName();
+      put({ note: at.root ? 'Выберите файл слева или начните поиск.' : 'Выберите папку (Ctrl+O).' });
     }
   } catch (error) {
     if (mine === turn) fail(error);
   }
   if (mine !== turn) return;
   loading = false;
+  saveVisit();
   listen(reload);
 }
 
 async function showSearch(at, mine) {
   const { q, p } = at;
   status.value = 'поиск…';
-  const found = await api('/api/search', { q, ...(at.case && { case: 1 }), ...(at.word && { word: 1 }), ...(p && { p }) });
+  const found = await ask('/api/search', { q, ...(at.case && { case: 1 }), ...(at.word && { word: 1 }), ...(p && { p }) });
   if (mine !== turn) return;
   shown.value = { found, query: at };
   toc.value = null;
-  document.title = `${q} — paper`;
+  document.title = `${q} — ${folderName()}`;
   status.value = `${found.hits} совпадений в ${found.files.length} файлах${found.partial ? ' · показана только часть, уточните запрос' : ''}`;
   put(found.files.length ? { hits: found } : { note: 'Ничего не найдено.' });
 }
@@ -75,7 +79,7 @@ async function showSearch(at, mine) {
 /** What a file is; `at` in the answer is the row where `line` starts. */
 async function openInfo(path, line) {
   const { wrap } = prefs.value;
-  return { ...await api('/api/open', { p: path, line, wrap }), line, wrap };
+  return { ...await ask('/api/open', { p: path, line, wrap }), line, wrap };
 }
 
 async function showFile({ p: path, l: mark = -1, code, line, top }, mine) {
@@ -86,7 +90,7 @@ async function showFile({ p: path, l: mark = -1, code, line, top }, mine) {
   shown.value = { path, info, coded };
   // The headings of the last text stay until the new ones are known, or the page would jump twice.
   if (info.kind !== 'markdown' || coded) toc.value = null;
-  document.title = `${path.split('/').pop()} — paper`;
+  document.title = `${path.split('/').pop()} — ${folderName()}`;
   await draw(mine, { mark, top, row: info.at, exact: line !== undefined });
 }
 
@@ -104,7 +108,7 @@ function showPage(info) {
   const frame = document.createElement('iframe');
   frame.className = 'page';
   frame.setAttribute('sandbox', `allow-popups allow-popups-to-escape-sandbox${trustedBy(prefs.value.trusted, info.dir).length ? ' allow-scripts allow-forms allow-modals' : ''}`);
-  frame.src = `/page/${info.path.split('/').map(encodeURIComponent).join('/')}`;
+  frame.src = `/page/${encodeURIComponent(root.value)}/${info.path.split('/').map(encodeURIComponent).join('/')}`;
   status.value = 'html';
   put({}, frame);
 }
@@ -113,7 +117,7 @@ function showCode(info, row, mark = -1, exact = true) {
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
-    load: (from, count) => api('/api/lines', { p: info.path, from, count, wrap: info.wrap }),
+    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap }),
     onStale: () => reload(),
     onMove: (at) => { status.value = `строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`; },
   });
@@ -128,7 +132,7 @@ async function showMarkdown(info, mine, top = 0) {
   const ids = new Set();
   let parts = 1;
   for (let part = 0; part < parts; part++) {
-    const answer = await api('/api/md', { p: path, part });
+    const answer = await ask('/api/md', { p: path, part });
     if (mine !== turn) return;
     parts = answer.parts;
     const box = makePart(sheet, answer.html, path, ids);
@@ -186,10 +190,12 @@ export function start() {
   onChange(() => prefs.value.wrap, () => { if (list) reload(); });
   onChange(() => rulesSaved.value, () => { if (shown.value.query) navigate({ ...place.value, ...scroll() }); else reload(); });
 
+  onChange(() => filesOpen.value, saveVisit);
+
   let timer;
   view.addEventListener('scroll', () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { if (!loading) remember(); }, REMEMBER_MS);
+    timer = setTimeout(() => { if (!loading) { remember(); saveVisit(); } }, REMEMBER_MS);
   }, { capture: true, passive: true });
   // Code has its own scroll box; the wheel should work beside it too.
   view.addEventListener('wheel', (event) => {

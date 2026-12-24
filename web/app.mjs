@@ -1,11 +1,11 @@
 import { html, effect, render, signal } from './preact.mjs';
-import { rawUrl } from './api.mjs';
 import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
+import { Folders } from './folders.mjs';
 import { Picker } from './picker.mjs';
 import { SearchForm, focusSearch } from './search.mjs';
 import { Settings } from './settings.mjs';
-import { filesOpen, firstPlace, load, picker, place, prefs, settingsOpen, shown, status, toc } from './state.mjs';
+import { filesOpen, firstPlace, folders, foldersOpen, load, picker, place, prefs, rawUrl, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
 import { Files, focusFilter } from './tree.mjs';
 import { PageBar, View, codeOnScreen, isSheet, start } from './view.mjs';
@@ -43,10 +43,12 @@ const App = () => html`
   <${Top} />
   <main class="layout"><${Files} /><${View} /><${Toc} /></main>
   <${Status} />
+  ${foldersOpen.value && html`<${Folders} />`}
   ${settingsOpen.value && html`<${Settings} />`}
   ${picker.value && html`<${Picker} ...${picker.value} />`}`;
 
 const toggleFiles = () => { filesOpen.value = !filesOpen.value; };
+const openFolders = () => { foldersOpen.value = true; };
 const openSettings = () => { settingsOpen.value = true; };
 
 addEventListener('keydown', (event) => {
@@ -60,6 +62,7 @@ addEventListener('keydown', (event) => {
       return codeOnScreen() ? () => focusSearch(true) : null;
     }
     if (ctrl && event.code === 'KeyP') return focusFilter;
+    if (ctrl && event.code === 'KeyO') return openFolders;
     if (ctrl && event.code === 'KeyB') return toggleFiles;
     return event.key === ',' && !typing && !ctrl ? openSettings : null;
   })();
@@ -72,11 +75,11 @@ const dark = matchMedia('(prefers-color-scheme: dark)');
 const systemDark = signal(dark.matches);
 dark.addEventListener('change', () => { systemDark.value = dark.matches; });
 
-const first = await load();
+await load();
 effect(() => { systemDark.value; applyPrefs(prefs.value); });
 render(html`<${App} />`, document.body);
 start();
 startEvents();
 addEventListener('popstate', (event) => { place.value = event.state ?? {}; });
-place.value = firstPlace(location.search, history.state, first);
+place.value = firstPlace(location.search, history.state, folders.value);
 history.replaceState(place.value, '', '/');

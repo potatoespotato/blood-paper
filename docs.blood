@@ -10,6 +10,7 @@ const MAX_CATCH_UP: u64 = 33_554_432
 const OPEN_DOCS: u64 = 6
 
 pub struct Doc {
+    /// The full path.
     pub path: str,
     pub rev: str,
     pub lang: Lang,
@@ -133,7 +134,7 @@ pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { s
     let lang = rules.lang(rel)
     let rev = revision(stat, lang, rules)
     for i in 0..docs.len() {
-        if docs[i].path == rel {
+        if docs[i].path == full {
             let d = docs.remove(i) ?? break
             if d.rev == rev { docs.push(move d); return }
             break
@@ -143,7 +144,7 @@ pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { s
     let head = std.num.min(bytes.len(), 8192)
     if std.bytes.find_byte(bytes, 0, head, 0) < head { fail OpenError.Binary }
     if docs.len() >= OPEN_DOCS { let _oldest = docs.remove(0) ?? fail OpenError.Missing }
-    docs.push(Doc.new(rel, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes)))
+    docs.push(Doc.new(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes)))
 }
 
 /// Files under `root` that Git does not ignore, relative to it.

@@ -1,5 +1,5 @@
 /** The server says when the file on screen or paper itself has changed. */
-import { remember, savePrefs, shown } from './state.mjs';
+import { remember, root, savePrefs, shown } from './state.mjs';
 
 const RECONNECT_MS = 500;
 
@@ -14,14 +14,15 @@ export function listen(act = changed) {
   changed = act;
   // A browser allows six connections to one server, so only visible pages hold one.
   const path = document.hidden ? null : shown.value.path ?? '';
-  if (events && eventsFor === path) return;
+  const url = `/api/events?${new URLSearchParams({ root: root.value, p: path })}`;
+  if (events && eventsFor === url && path !== null) return;
   clearTimeout(timer);
   events?.close();
   events = null;
   if (path === null) return;
-  const source = new EventSource(`/api/events?${new URLSearchParams({ p: path })}`);
+  const source = new EventSource(url);
   events = source;
-  eventsFor = path;
+  eventsFor = url;
   source.onmessage = (event) => {
     if (source !== events) return;
     const now = JSON.parse(event.data);

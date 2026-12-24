@@ -34,6 +34,14 @@ pub fn decoded(path: str) -> str {
     try { std.url.decode_segment(path, mut out)?; out } catch { std.Malformed { .. } => "" }
 }
 
+priv struct PagePath { root: str, path: str }
+
+/// The folder, encoded as one step of the address, and the file in it.
+pub fn page_parts(address: str) -> PagePath {
+    let cut = address.find("/") ?? address.len()
+    PagePath { root: decoded(address[0..cut]), path: if cut < address.len() { decoded(address[cut + 1..address.len()]) } else { "" } }
+}
+
 /// A file as the page's own address, so that relative links in it work.
 pub fn page_file(root: str, path: str, host: str, prefs: str) -> http.Response needs { std.sys.Fs } {
     let .Some(full) = inside(root, path) else { return refuse(404, "file not found") }

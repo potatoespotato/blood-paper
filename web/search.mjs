@@ -1,7 +1,6 @@
 /** Search over the text of the project: the form in the header and the excerpts it finds. */
 import { html, effect, signal, untracked, useLayoutEffect, useSignal } from './preact.mjs';
-import { api } from './api.mjs';
-import { go, place, rowHeight, shown, status } from './state.mjs';
+import { ask, go, place, rowHeight, shown, status } from './state.mjs';
 import { rowHtml } from './vlist.mjs';
 
 const MORE_LINES = 20;
@@ -69,7 +68,7 @@ function Hunk({ file, hunk }) {
   const more = async (start, count, join) => {
     busy.value = true;
     try {
-      const page = await api('/api/lines', { p: file.path, from: start, count });
+      const page = await ask('/api/lines', { p: file.path, from: start, count });
       part.value = join(page.rows);
     } catch (error) {
       status.value = error.message;

@@ -18,6 +18,8 @@ body { display: grid; grid-template-rows: auto 1fr auto; background: var(--bg-de
 .layout { display: flex; min-height: 0; }
 .side { flex: none; width: var(--sidebar-w); display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: auto; background: var(--bg-elevated); border-right: 1.5px solid var(--border); }
 .side--toc { border-right: 0; border-left: 1.5px solid var(--border); gap: 0; }
+.folder { font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
+.folder::after { content: " ▾"; color: var(--text-dim); }
 .tree { overflow: auto; flex: 1; }
 .tree details > div { padding-left: 12px; }
 .tree summary, .tree a, .side--toc a { display: block; padding: 2px 4px; color: var(--text-mid); text-decoration: none; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -264,3 +266,5 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .own-words:empty { display: none; }
 .own-row { display: grid; grid-template-columns: 1fr auto 22ch auto; align-items: center; gap: 8px; }
 .own-row .hint { grid-column: 1 / -1; }
+.folder-dialog .pick-bar .hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-list > .pick-title, .pick-list > .pick-title:hover { color: var(--text-dim); background: none; cursor: default; font-size: inherit; }

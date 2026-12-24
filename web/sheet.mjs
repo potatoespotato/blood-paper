@@ -1,8 +1,7 @@
 /** What a rendered page needs after its HTML is in place: links, anchors and sizes. */
 import { showDiagrams } from './diagram.mjs';
 import { addHandles } from './resize.mjs';
-import { rawUrl } from './api.mjs';
-import { changePrefs, linkTo, prefs, root } from './state.mjs';
+import { changePrefs, linkTo, prefs, rawUrl, root } from './state.mjs';
 
 const setWidth = (node, width) => {
   node.classList.toggle('sized', width > 0);
