@@ -1,0 +1,135 @@
+namespace paper
+
+const ROOM: u64 = 1_000_000
+
+/// The layout, which must not change when it is laid out again.
+fn js(text: str) -> str {
+    let once = lay_out_js(text, ROOM) ?? "too large"
+    assert (lay_out_js(once, ROOM) ?? "too large") == once
+    once
+}
+
+/// Whether nothing in `text` calls for a line break.
+fn stays(text: str) -> bool { js(text) == text }
+
+/// `text` without any blanks.
+fn no_blanks(text: str) -> str {
+    let s = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() { if !is_blank(s[i]) { out.push_byte(s[i]) } }
+    out.to_str() ?? ""
+}
+
+fn wide(n: u64) -> str {
+    let s = ""
+    while s.len() < n { s.push("1") }
+    s
+}
+
+test "statements and braces get their own lines" {
+    assert js("function f(a){if(a){return 1}b();c()}d();") == "function f(a){\n  if(a){\n    return 1\n  }\n  b();\n  c()\n}\nd();"
+    assert js("x={a:1,b:{}};y=()=>{}") == "x={\n  a:1,b:{}\n};\ny=()=>{}"
+    assert js("class A{a(){}static{}#b=1;*c(){}[d](){}}") == "class A{\n  a(){}\n  static{}\n  #b=1;\n  *c(){}\n  [d](){}\n}"
+    assert js("switch(a){case 1:b;default:c}") == "switch(a){\n  case 1:b;\n  default:c\n}"
+    assert js("") == "" && js(";") == ";" && js("{ }") == "{}"
+}
+
+test "what goes on after a brace stays on its line" {
+    assert js("if(a){b}else{c}") == "if(a){\n  b\n}else{\n  c\n}"
+    assert js("try{a}catch(e){b}finally{c}") == "try{\n  a\n}catch(e){\n  b\n}finally{\n  c\n}"
+    assert js("do{a}while(b);while(c){d}while(e);") == "do{\n  a\n}while(b);\nwhile(c){\n  d\n}\nwhile(e);"
+    assert js("f({a},function(){b}).c;(()=>{d})()") == "f({\n  a\n},function(){\n  b\n}).c;\n(()=>{\n  d\n})()"
+    assert js("import{a}from\"b\";const{c}=d") == "import{\n  a\n}from\"b\";\nconst{\n  c\n}=d"
+}
+
+test "the head of a for stays on one line" {
+    assert stays("for(let i=0;i<9;i++)a")
+    assert stays("for(const{a,b:{c}}of d)e")
+    assert stays("for(;;);")
+    assert stays("for await(const{a}of b)c")
+    assert js("for(;;){a;b}") == "for(;;){\n  a;\n  b\n}"
+    // A function is laid out there too.
+    assert js("for(a=()=>{b;c};;)d") == "for(a=()=>{\n  b;\n  c\n};;)d"
+    assert js("a.for(1);b") == "a.for(1);\nb"
+}
+
+test "strings, templates, comments and regexes keep their text" {
+    for text in ["'{;}'", "\"a;\\\"};\"", "'it\\\\'", "`{;}\\`;\\$${;`", "/*{;}*/", "//{;}", "/{;}/g", "/[/;{]\\/;/u", "\"\\\n;\""] { assert stays(text) }
+    assert js("`a;$${b?`{$${c};`:'}'};`;d") == "`a;$${b?`{$${c};`:'}'};`;\nd"
+    assert js("`;$${a(()=>{b;c})};`") == "`;$${a(()=>{\n  b;\n  c\n})};`"
+    assert js("`$${{a:1}.a}`;b") == "`$${{\n  a:1\n}.a}`;\nb"
+    // A comment stays beside the code it is about.
+    assert js("a; // one\nb;/* two */c") == "a; // one\nb;/* two */\nc"
+    assert js("#!/usr/bin/env node;\na") == "#!/usr/bin/env node;\na"
+}
+
+test "a slash is a regex or a division" {
+    // Read as a division, the braces of these would break lines.
+    for before in ["", "a=", "a(", "[", "a,", "!", "a?", "a&&", "return", "typeof", "case", "=>", "...", "if(a)", "while(a)", "for(;;)", "else"] {
+        assert stays("$before/{;}/")
+    }
+    assert js("if(a){}/{;}/.b") == "if(a){}\n/{;}/.b"
+    assert js("switch(a){case/{;}/:b}") == "switch(a){\n  case/{;}/:b\n}"
+    // Read as a regex, the text up to the second slash would keep its line.
+    for value in ["a", "1", "1.", ".5", "$$", "б", "a()", "a[0]", "'a'", "`a`", "a++", "a.return", "/b/g"] {
+        assert js("x=$value/2;y/2") == "x=$value/2;\ny/2"
+    }
+    assert js("x={}/2;y/2") == "x={}/2;\ny/2"
+    assert js("a/b;c") == "a/b;\nc"
+}
+
+test "line breaks of the file stay, for a missing semicolon may depend on them" {
+    assert js("a\n  b\r\n\r\nc") == "a\nb\nc"
+    assert js("function f(){return\na}") == "function f(){\n  return\n  a\n}"
+    assert js("{// a\n}") == "{// a\n}"
+    assert js("a  +  b ; c") == "a + b ;\nc"
+    assert js("for(a // b\n;;)c") == "for(a // b\n;;)c"
+}
+
+test "broken code loses nothing" {
+    for text in ["}", "a}};b", "{a;(b;}c", "f([{", ")]};", "'a;b", "`a$${b", "`a", "/a;b", "x=/[/;b", "/*a", "/*", "//", "'\\", "`\\", "/\\", "$${", "a=>", "for(", "for({a", "case:", ".", "#!"] {
+        assert no_blanks(js(text)) == no_blanks(text)
+    }
+    // A string without its quote ends with its line.
+    assert js("'a\nb;c") == "'a\nb;\nc"
+}
+
+test "deep nesting of code stops at the limit" {
+    let deep = ""
+    for _ in 0..100_000 { deep.push("{") }
+    assert lay_out_js(deep, ROOM) is .None
+    assert lay_out_js("{a}", 6) is .None
+    assert lay_out_js("{a}", 7) is .Some(_)
+    let d = Doc.view("a.min.js", "1", lang_of("a.js"), [], "{a}", false, 6)
+    assert !d.pretty && d.text == "{a}" && d.pretty_error.contains("larger than")
+}
+
+test "only minified JavaScript is laid out" {
+    for path in ["dir/a.MIN.js", "a.min.mjs", "a.min.cjs"] { assert wants_pretty(path, lang_of(path), "a") }
+    for path in ["a.js", "a.mjs", "a.cjs"] {
+        assert !wants_pretty(path, lang_of(path), wide(500))
+        assert wants_pretty(path, lang_of(path), wide(501))
+    }
+    for path in ["a.ts", "a.min.ts", "a.min.css", "min.js"] { assert !wants_pretty(path, lang_of(path), "a") }
+    assert !wants_pretty("a.ts", lang_of("a.ts"), wide(9000))
+    assert !wants_pretty("a.min.js", no_lang(), "a")
+}
+
+test "code is open and searched as shown or as in the file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let text = "a;b;c"
+        std.sys.write_text(t.join("x.min.js"), text)?
+        let root = std.sys.Fs.resolve(t.path())?
+        let docs: Vec<Doc> = []
+        for source in [false, true] {
+            open_doc(mut docs, root, "x.min.js", no_rules(), source)?
+            let d = docs.len() - 1
+            assert docs[d].pretty == !source && docs[d].lines() == if source { 1 } else { 3 }
+            let found = search(mut docs, root, ["x.min.js"], Query { needle: "c", case_sensitive: true, word: false, source }, no_rules())
+            assert found.files[0].hunks[0].hits == [if source { 0 } else { 2 }]
+        }
+        assert std.sys.Fs.read_text(std.path.join(root, "x.min.js"))? == text
+    }
+}
