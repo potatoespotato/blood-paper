@@ -11,10 +11,10 @@ priv enum Js {
     /// `(`, `[`, `${`
     Enter,
     Semi,
-    Comma,
     Colon,
     /// The colon of `case x:`, `default:` or a label, and `)` of `if (…)` and `for (…)`: a statement follows.
     Lead,
+    /// Also a comma.
     Operator,
     Arrow,
     Dot,
@@ -141,7 +141,7 @@ priv fn brace_pair(last: Js, around: Pair) -> Pair {
     match last {
         .Do => .DoBlock,
         .Open => if around == .Object { .Object } else { .Block },
-        .Enter | .Comma | .Colon | .Operator | .Dot | .Default | .Wants => .Object,
+        .Enter | .Colon | .Operator | .Dot | .Default | .Wants => .Object,
         _ => .Block,
     }
 }
@@ -202,7 +202,6 @@ pub fn lay_out_js(text: str, limit: u64) -> Option<str> {
                 .Open => !top.flat,
                 .Semi => !(top.pair is .Round | .Test | .For) && !top.flat,
                 .End | .EndDo => !top.flat && !continues_block(c, word, last == .EndDo),
-                .Comma => false,
                 _ => false,
             }
         }
@@ -261,7 +260,6 @@ pub fn lay_out_js(text: str, limit: u64) -> Option<str> {
                     if open.len() > 0 && top.pair is .Round | .Test | .For { open.truncate(open.len() - 1) }
                 },
                 ';' => last = .Semi,
-                ',' => last = .Comma,
                 ':' => {
                     let leads = case_at == open.len() + 1 || (top.pair.holds_statements() && (last == .Default || (last == .Word && may_label)))
                     if leads { case_at = 0 }
