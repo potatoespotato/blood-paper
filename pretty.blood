@@ -1,16 +1,17 @@
-/// Lays out JSON written without line breaks. `std.json.format_pretty` is no help here: it refuses broken JSON.
+/// Lays out JSON written without line breaks; `pretty_js.blood` does it for JavaScript.
+/// `std.json.format_pretty` is no help here: it refuses broken JSON.
 namespace paper
 
 /// Lines longer than this on average, in bytes, count as minified.
 const LONG_LINE: u64 = 500
 const SPACES: str = "                                                                "
 
-/// Whether the file is shown laid out: JSON named `*.min.json`, or with very long lines.
+/// Whether the file is shown laid out: JSON or JavaScript named like `*.min.js`, or with very long lines.
 pub fn wants_pretty(path: str, lang: Lang, text: str) -> bool {
     let ext = ext_of(path)
     // One record per line is the point of these.
-    if lang.id != "json" || ext == "ndjson" || ext == "jsonl" { return false }
-    if std.text.ascii_lower_str(base_name(path)).ends_with(".min.json") { return true }
+    if !(lang.id == "json" || lang.id == "javascript") || ext == "ndjson" || ext == "jsonl" { return false }
+    if (ext == "json" || ext == "js" || ext == "mjs" || ext == "cjs") && std.text.ascii_lower_str(base_name(path)).ends_with(".min.${ext}") { return true }
     let bytes = std.bytes.of_str(text)
     let n = bytes.len()
     let breaks: u64 = 0

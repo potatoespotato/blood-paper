@@ -64,7 +64,7 @@ test "deep nesting stops at the limit" {
     assert lay_out("[1]", 7) is .Some(_)
 }
 
-test "only minified JSON is laid out" {
+test "of JSON, only minified files are laid out" {
     let json = lang_of("a.json")
     assert wants_pretty("dir/a.MIN.json", json, "{}")
     assert !wants_pretty("a.json", json, long_line(500))
@@ -75,7 +75,7 @@ test "only minified JSON is laid out" {
     assert !wants_pretty("a.json", json, "")
     for path in ["a.jsonl", "a.ndjson", "a.min.ndjson"] { assert !wants_pretty(path, lang_of(path), long_line(9000)) }
     // The language decides, also one the user has chosen.
-    assert !wants_pretty("a.js", lang_of("a.js"), long_line(9000))
+    assert !wants_pretty("a.py", lang_of("a.py"), long_line(9000))
     assert wants_pretty("a.conf", json, long_line(9000))
     assert !wants_pretty("a.min.json", no_lang(), long_line(9000))
 }
