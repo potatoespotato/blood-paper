@@ -12,7 +12,7 @@ struct Now { build: str, rev: str }
 priv struct Watched { conn: http.ConnId, root: str, path: str, sent: str }
 
 /// `seen` is the program file as of the last tick, `refused` one that did not start.
-priv struct LiveState { watched: Vec<Watched>, seen: str, refused: str }
+priv struct LiveState { watched: Vec<Watched>, seen: str, refused: str, idle: Idle }
 
 /// Identifies the contents of a file without reading it; empty when there is no file.
 pub fn stamp(path: str) -> str needs { std.sys.Fs } {
@@ -31,10 +31,10 @@ priv fn build_of(started: str, web: str) -> str needs { std.sys.Fs } {
 }
 
 /// Adds the event stream to the app. `exe` is the program file and `started` its stamp when this process began;
-/// the server stops for good once a new, working program is in its place, and `main` then starts that one.
-layer Live(prefs: str, web: str, exe: str, started: str): http.Exchange, http.Ticker
+/// the server stops once a new, working program is in its place. With `sleeps` it also stops when nobody needs it.
+layer Live(prefs: str, web: str, exe: str, started: str, sleeps: bool): http.Exchange, http.Ticker
     needs { http.App, http.SseHub, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let st: std.sync.Mutex<LiveState> = std.sync.Mutex.new(LiveState { watched: [], seen: "", refused: "" })
+    let st: std.sync.Mutex<LiveState> = std.sync.Mutex.new(LiveState { watched: [], seen: "", refused: "", idle: Idle { since: 0, used: true } })
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
         http.App.routes(mut b)?
@@ -42,6 +42,7 @@ layer Live(prefs: str, web: str, exe: str, started: str): http.Exchange, http.Ti
     }
 
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        st.with { mut s => s.idle.used = true }
         if meta.route_id != EVENTS_ROUTE { return .Reply(http.App.handle(mut req)) }
         if !local_host(req.header("Host") ?? "") { return .Reply(refuse(403, "unknown host")) }
         let path = param(req, "p")
@@ -59,8 +60,9 @@ layer Live(prefs: str, web: str, exe: str, started: str): http.Exchange, http.Ti
         }
     }
 
-    fn on_tick(_now_ms: u64) -> http.TickAction {
+    fn on_tick(now_ms: u64) -> http.TickAction {
         st.with { mut s => {
+            if sleeps && s.idle.over(now_ms, s.watched.len() > 0, sleep_minutes(std.sys.Fs.read_text(prefs) ?? "")) { return .Stop }
             if s.watched.len() > 0 {
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 let build = build_of(started, web)

@@ -30,6 +30,8 @@ export const DEFAULTS = {
   sizes: {},
   /** Folders whose HTML pages may run scripts and use the network, with everything below them. */
   trusted: [],
+  /** Minutes without a visible page before the server stops; 0 keeps it running. */
+  sleepMinutes: 15,
 };
 
 /** The entries of `trusted` that cover the folder `dir`. */

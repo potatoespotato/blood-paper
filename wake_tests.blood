@@ -1,0 +1,29 @@
+namespace paper
+
+test "the server sleeps after 15 minutes unless told otherwise" {
+    assert sleep_minutes("{}") == 15
+    assert sleep_minutes("broken") == 15
+    assert sleep_minutes("{\"sleepMinutes\":0}") == 0
+    assert sleep_minutes("{\"sleepMinutes\":45}") == 45
+    assert sleep_minutes("{\"sleepMinutes\":99999}") == 1440
+    assert sleep_minutes("{\"sleepMinutes\":\"x\"}") == 15
+}
+
+test "only a socket meant for this process is taken" {
+    assert is_handed("1", "42", 42)
+    assert !is_handed("1", "42", 43)
+    assert !is_handed("", "", 42)
+    assert !is_handed("2", "42", 42)
+}
+
+test "idle time counts from the last sign of use" {
+    let idle = Idle { since: 0, used: true }
+    assert !idle.over(1_000, false, 1)
+    assert !idle.over(60_000, false, 1)
+    assert idle.over(61_000, false, 1)
+    // A page that looks on, or a request, starts the count again.
+    assert !idle.over(62_000, true, 1)
+    assert !idle.over(121_000, false, 1)
+    assert idle.over(122_000, false, 1)
+    assert !idle.over(900_000, false, 0)
+}

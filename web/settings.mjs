@@ -17,6 +17,8 @@ const FONTS = [
   ['fontMono', 'Шрифт кода', 'const x = 42; // il1 O0 => !='],
 ];
 
+const SLEEP = [['5', 'через 5 минут'], ['15', 'через 15 минут'], ['60', 'через час'], ['0', 'не засыпать']];
+
 /** The language whose colors are shown, and whether they are for the current theme only. */
 const lang = signal('python');
 const onlyTheme = signal(false);
@@ -200,6 +202,9 @@ export function Settings() {
         <${Range} label="Масштаб кода" name="codeScale" min="0.7" max="1.3" step="0.02" />
         <${Line} label="Ширина страницы"><${Chips} values=${['narrow', 'default', 'wide', 'full']} current=${now.contentWidth} pick=${(contentWidth) => changePrefs({ contentWidth })} /><//>
         <${Wrap} />
+        <h2>Сон</h2>
+        <${Select} label="Без открытых страниц" value=${String(now.sleepMinutes)} options=${SLEEP} pick=${(minutes) => changePrefs({ sleepMinutes: Number(minutes) })} />
+        <p class="hint">Сервер останавливается и сам запускается снова, когда вы вернётесь. Работает после scripts/install.sh.</p>
         <button class="btn">Закрыть</button>
       </form>
     <//>`;

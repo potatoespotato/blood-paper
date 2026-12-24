@@ -1,0 +1,36 @@
+/// One server for the whole desktop: finds the one that runs, and lets it sleep while nobody looks.
+/// systemd holds the port (see scripts/install.sh) and starts the program again at the next request.
+namespace paper
+
+pub const WHO: str = "paper-md-blood"
+/// The first descriptor systemd hands over.
+const HANDED: i32 = 3
+const DEFAULT_SLEEP: u64 = 15
+const MAX_SLEEP: u64 = 1440
+
+/// Minutes without a visible page before the server stops; 0 keeps it running.
+pub fn sleep_minutes(prefs: str) -> u64 {
+    let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(prefs), 16)? } catch { std.json.Bad { .. } => .Null }
+    let text = match all.get("sleepMinutes") ?? std.json.Value.Null { .Null => return DEFAULT_SLEEP, v => std.json.encode(v) }
+    std.num.min(std.num.parse_u64(text) ?? DEFAULT_SLEEP, MAX_SLEEP)
+}
+
+/// Whether systemd started process `pid` with a socket: `count` and `owner` are LISTEN_FDS and LISTEN_PID.
+pub fn is_handed(count: str, owner: str, pid: u32) -> bool { count == "1" && owner == "$pid" }
+
+/// Whether a paper server answers on `port`. One that sleeps wakes up to do so.
+priv fn answers(port: u64) -> bool needs { std.sys.Host } {
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        let req = http.ClientRequest.get("http://127.0.0.1:$port/api/who").with_timeout(http.ClientTimeout { total_ms: 2_000 })
+        try { (std.bytes.to_str(http.Client.execute(req)?.body) ?? "") == WHO } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => false }
+    }
+}
+
+/// When the server was last of use. `used` is set by every request.
+pub struct Idle { since: u64, used: bool }
+
+/// Whether nobody has used the server for `minutes` at the time `now`; `watched` tells that a page is open.
+pub fn Idle.over(mut i: Idle, now: u64, watched: bool, minutes: u64) -> bool {
+    if i.used || watched { i.since = now; i.used = false }
+    minutes > 0 && now >= i.since + minutes * 60_000
+}

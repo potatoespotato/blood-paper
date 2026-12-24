@@ -129,6 +129,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
         b.add(.Get, "/api/state", 15)?
         b.add(.Post, "/api/state", 16)?
         b.add(.Get, "/api/dirs", 17)?
+        b.add(.Get, "/api/who", 18)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -172,6 +173,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             15 => known_places(state),
             16 => st.with { mut _s => save_visit(req, state) },
             17 => list_dirs(typed_path(param(req, "p"), home)),
+            18 => http.Response.bytes(200, std.bytes.of_str(WHO)).with_content_type("text/plain"),
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")
@@ -286,6 +288,11 @@ priv fn parse_args(argv: Vec<str>) -> Option<Args> {
     .Some(a)
 }
 
+priv fn show(url: str, open: bool) needs { std.sys.Process, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("paper: $url")
+    if open { open_browser(url) }
+}
+
 priv fn open_browser(url: str) needs { std.sys.Process, std.sys.Stdio } {
     let c = std.sys.command("xdg-open")
     c.args.push(url.clone())
@@ -334,10 +341,11 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         let exe = std.sys.Fs.resolve("/proc/self/exe") ?? ""
         let started = stamp(exe)
 
+        let handed = is_handed(std.sys.Env.var("LISTEN_FDS") ?? "", std.sys.Env.var("LISTEN_PID") ?? "", std.os.current_pid())
         let port = if args.port > 0 { args.port } else { FIRST_PORT }
         let last = port + PORTS_TO_TRY
         let tries: u64 = 0
-        let listener = loop {
+        let listener = if handed { std.os.from_raw(HANDED) } else { loop {
             let bound = try http.listen(port.to_u16())
             match move bound {
                 .Ok(fd) => break fd,
@@ -346,20 +354,24 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
                     tries += 1
                     if tries > PORT_TRIES { std.sys.Stdio.eprintln("paper: port $port is taken"); return 1 }
                     std.sys.Clock.sleep(std.time.millis(50))
+                } else if answers(port) {
+                    // One server is enough: the page opens in the one that runs.
+                    show(address("http://paper.localhost:$port/", root, start), args.open)
+                    return 0
                 } else {
                     if port >= last { fail e }
                     port += 1
                 },
             }
-        }
+        } }
         defer std.sys.Net.close_quiet(move listener)
-        let url = address("http://paper.localhost:$port/", root, start)
-        std.sys.Stdio.eprintln("paper: $url")
-        if args.open { open_browser(url) }
-        provide { Viewer(home, state, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(prefs, web, exe, started) } {
+        if handed { std.sys.Net.set_nonblocking(listener, true)? } else { show(address("http://paper.localhost:$port/", root, start), args.open) }
+        provide { Viewer(home, state, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(prefs, web, exe, started, handed) } {
             http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(TICK_MS), drain_ms: 300 })?
         }
-        // Serving ends only when a new build has taken this program's place.
+        // systemd starts the program again, the new build too, when somebody asks.
+        if handed { return 0 }
+        // Otherwise serving ends only when a new build has taken this program's place.
         std.sys.Stdio.eprintln("paper: starting the new build")
         provide { std.sys.ProcSys } {
             try { std.sys.exec_replace(exe, [exe.clone(), "--port", "$port", "--no-open"], std.sys.Env.snapshot())? } catch {
