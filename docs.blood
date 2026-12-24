@@ -58,10 +58,11 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
 /// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.
 pub fn Doc.view(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move text: str, source: bool, limit: u64) -> Doc {
     let wanted = wants_pretty(path, lang, text)
+    let js = lang.id == "javascript"
     let pretty = false
     let error = ""
     if wanted && !source {
-        match lay_out(text, limit) {
+        match if js { lay_out_js(text, limit) } else { lay_out(text, limit) } {
             .Some(t) => { text = move t; pretty = true },
             .None => error = "expanded text is larger than ${limit / 1_048_576} MB",
         }
