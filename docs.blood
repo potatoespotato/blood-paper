@@ -34,6 +34,8 @@ pub struct Doc {
     /// The width lines are wrapped to, 0 for none, and the first row of each line plus the row count.
     pub wrap: u64,
     pub tops: Vec<u64>,
+    /// The rows of the lines too long to cut again for every page, in order.
+    pub long: Vec<LongLine>,
 }
 
 pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move text: str) -> Doc {
@@ -50,7 +52,7 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
     }
     if n == 0 { starts.push(1) }
     let first = lx_start(lang)
-    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [] }
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [] }
 }
 
 /// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.
@@ -75,11 +77,12 @@ pub fn Doc.view(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move te
 pub fn Doc.lines(d: Doc) -> u64 { d.starts.len() - 1 }
 
 /// Line `i` without its line ending.
-pub fn Doc.line(d: Doc, i: u64) -> str {
-    let from = d.starts[i]
+pub fn Doc.line(d: Doc, i: u64) -> str { d.text[d.starts[i]..d.line_end(i)].clone() }
+
+/// Where the text of line `i` ends, before its line ending.
+pub fn Doc.line_end(d: Doc, i: u64) -> u64 {
     let to = d.starts[i + 1] - 1
-    if to > from && d.text.byte(to - 1) == '\r' { to -= 1 }
-    d.text[from..to].clone()
+    if to > d.starts[i] && d.text.byte(to - 1) == '\r' { to - 1 } else { to }
 }
 
 pub fn Doc.prepare(mut d: Doc) {
