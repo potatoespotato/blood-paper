@@ -1,16 +1,27 @@
 # paper (Blood)
 
 Просмотрщик Markdown и кода в браузере. Большие файлы открываются сразу: в странице есть только видимые строки.
+Показывает также схемы Mermaid, HTML-страницы и картинки. Работает локально и слушает только `127.0.0.1`.
+
+## Сборка
+
+Нужны Blood 0.0.22 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
 
 ```bash
-scripts/build.sh          # собрать ./paper
+just build                # собрать ./paper
+```
+
+## Запуск
+
+```bash
 ./paper PATH              # открыть папку или файл
 ./paper                   # открыть последнюю папку
 scripts/install.sh        # ярлык «Paper» в меню и запуск по требованию; --remove убирает
 ./paper PATH --no-open --port 7410
-PAPER_WEB=web ./paper .   # брать фронт с диска: правки видны сразу
-blood test && node --test web/*.test.mjs
 ```
+
+Без `--port` программа берёт порт 7410 или следующий свободный. Если `paper` уже работает, страница откроется в нём.
+Браузер открывает `xdg-open`, список шрифтов даёт `fc-list`.
 
 | Клавиши | Действие |
 |---|---|
@@ -34,19 +45,30 @@ blood test && node --test web/*.test.mjs
 | `/` | поиск в открытом файле кода |
 | `n`, `N` | то же, что `F3` и `Shift+F3` |
 
-Настройки: `~/.config/paper-md-blood/prefs.json`, последние папки: `~/.local/state/paper-md-blood/state.json`. Спецификация: `docs/spec.md`.
+Настройки: `~/.config/paper-md-blood/prefs.json`. Ключи описаны в [docs/api.md](docs/api.md).
+Последние папки: `~/.local/state/paper-md-blood/state.json`.
 
 После установки сервер спит, пока нет открытых страниц, и просыпается сам. Время — в настройках.
 
-Перезапускать `paper` после сборки не нужно: он сам переходит на новый бинарь, а страница обновляется.
+## Разработка
 
-## Как добавить язык
-
-Добавьте запись в `languages()` в `langs.blood` и пересоберите:
-
-```blood
-Lang { id: "solidity", exts: "sol", block_open: "/*", block_close: "*/", words: "pragma contract interface library function returns mapping address public private external view pure event emit modifier require import" },
+```bash
+just dev .                # фронт с диска: правки видны сразу
+just verify               # все проверки
 ```
 
-Поля описаны там же. Если язык знает пакет `syntax`, хватит `engine: .Rich` и расширений. Тест
-`every language is reachable` проверит, что имена и расширения не пересекаются.
+Перезапускать `paper` после сборки не нужно: он сам переходит на новый бинарь, а страница обновляется.
+
+| Документ | Содержание |
+|---|---|
+| [AGENTS.md](AGENTS.md) | правила работы и карта кода |
+| [docs/spec.md](docs/spec.md) | цель, границы, лимиты |
+| [docs/architecture.md](docs/architecture.md) | модули и поток запроса |
+| [docs/api.md](docs/api.md) | HTTP, SSE, настройки |
+| [docs/specs/launch.md](docs/specs/launch.md) | запуск, установка, сон, последние папки |
+| [docs/specs/highlighting.md](docs/specs/highlighting.md) | подсветка, перенос, как добавить язык |
+| [docs/specs/minified.md](docs/specs/minified.md) | разворот minified JSON и JavaScript |
+| [docs/specs/diagrams.md](docs/specs/diagrams.md) | схемы |
+| [docs/specs/html.md](docs/specs/html.md) | HTML-страницы и доверие |
+| [docs/testing.md](docs/testing.md) | тесты |
+| [docs/decisions/](docs/decisions/README.md) | решения и причины |
