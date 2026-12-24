@@ -40,10 +40,10 @@
       "key": "pretty",
       "title": "pretty",
       "counts": {
-        "server": "1/2",
-        "web": "0/1"
+        "server": "2/2",
+        "web": "1/1"
       },
-      "gaps": 2,
+      "gaps": 0,
       "key_gap": "",
       "hub": null
     },
@@ -175,10 +175,67 @@
       "layer": "web",
       "epic": "viewer",
       "title": "Кнопка «как в файле» и пометка «развёрнуто»",
-      "status": "todo",
+      "status": "done",
       "blocked_by": [],
-      "note": "Кнопка рядом с raw возвращает исходный вид. В статусе — «развёрнуто» или причина, почему не развёрнуто. Номера строк в развёрнутом виде не совпадают с файлом. | API из pretty-1: source=1 в open, lines, md, search; open отдаёт pretty и pretty_error. rev у двух видов один, поэтому клиент сам передаёт source во все запросы и перечитывает строки при переключении. bytes в open — размер показанного текста, не файла.",
-      "acceptance": []
+      "branch": "feat/pretty-2-as-in-file",
+      "note": "Кнопка рядом с raw возвращает исходный вид. В статусе — «развёрнуто» или причина, почему не развёрнуто. Номера строк в развёрнутом виде не совпадают с файлом. | API из pretty-1: source=1 в open, lines, md, search; open отдаёт pretty и pretty_error. rev у двух видов один, поэтому клиент сам передаёт source во все запросы и перечитывает строки при переключении. bytes в open — размер показанного текста, не файла. | Мержить строго после pretty-3.",
+      "acceptance": [
+        {
+          "text": "У развёрнутого файла рядом с raw есть кнопка «как в файле». Она показывает текст файла без разворота, повторное нажатие возвращает развёрнутый",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:66",
+          "state": "met"
+        },
+        {
+          "text": "У файла, который не разворачивается, кнопки и пометки нет",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:71",
+          "state": "met"
+        },
+        {
+          "text": "В статусе развёрнутого файла есть «развёрнуто» и подсказка, что номера строк не совпадают с файлом. В исходном виде пометки нет",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:67",
+          "state": "met"
+        },
+        {
+          "text": "Файл, который не удалось развернуть, показывает в статусе «не развёрнуто» и причину сервера; кнопки нет",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:72",
+          "state": "met"
+        },
+        {
+          "text": "После переключения на экране нет строк другого вида, хотя rev один",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:77",
+          "state": "met"
+        },
+        {
+          "text": "В исходном виде F3, Ctrl+G, перенос строк и смена размера шрифта работают по исходному тексту",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:81",
+          "state": "met"
+        },
+        {
+          "text": "Поиск «в файле» из исходного вида ищет в нём; «ещё» и клик по фрагменту вид не меняют",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:95",
+          "state": "met"
+        },
+        {
+          "text": "«Назад» и «Вперёд» возвращают вид и место. Перезагрузка вкладки сохраняет вид",
+          "check": "web/state.test.mjs:35",
+          "state": "met"
+        },
+        {
+          "text": "Файл изменился на диске: показан новый текст в том же виде",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-2/source-check.mjs:115",
+          "state": "met"
+        },
+        {
+          "text": "Новый запуск после исходного вида открывает развёрнутый с начала, не на чужой строке",
+          "check": "web/state.test.mjs:45",
+          "state": "met"
+        },
+        {
+          "text": "docs/spec.md описывает кнопку и пометку; assets.blood совпадает с web/",
+          "check": "docs/spec.md:72",
+          "state": "met"
+        }
+      ]
     },
     {
       "id": "pretty-3",
@@ -186,10 +243,77 @@
       "layer": "server",
       "epic": "viewer",
       "title": "Развернуть minified JS",
-      "status": "todo",
+      "status": "done",
       "blocked_by": [],
+      "branch": "feat/pretty-3-minified-js",
       "note": "Для js, mjs, cjs, условия включения как у JSON (*.min.js). Переносы после { } и ;, без переносов внутри for (…). Учесть строки, шаблоны с ${}, комментарии, regex против деления. Качество Prettier не цель. Проверить на настоящем *.min.js.",
-      "acceptance": []
+      "acceptance": [
+        {
+          "text": "`*.min.js`, `*.min.mjs`, `*.min.cjs` и JS со средней строкой больше 500 байт открываются развёрнутыми; при 500 и меньше текст исходный; ts не разворачивается.",
+          "check": "pretty_js_tests.blood:107",
+          "state": "met"
+        },
+        {
+          "text": "Перенос после `{`, `;`, `}` и перед `}`, отступ 2 пробела; `{}` в одной строке; `else`, `catch`, `finally`, `while` после `do`, `)`, `,`, `;`, `.` остаются на строке с `}`.",
+          "check": "pretty_js_tests.blood:37",
+          "state": "met"
+        },
+        {
+          "text": "Внутри `for (…)` переносов нет, в том числе с деструктуризацией; тело функции внутри заголовка раскладывается.",
+          "check": "pretty_js_tests.blood:45",
+          "state": "met"
+        },
+        {
+          "text": "`{ } ;` внутри строк, комментариев, regex (с классами `[/]`) и текста шаблонов не дают переносов, байты не меняются; вложенные `${}` и шаблоны в них разбираются верно.",
+          "check": "pretty_js_tests.blood:56",
+          "state": "met"
+        },
+        {
+          "text": "Regex и деление различаются после `)`, `}`, `]`, имени, числа, `return`, `typeof`, `++`, `.return`.",
+          "check": "pretty_js_tests.blood:66",
+          "state": "met"
+        },
+        {
+          "text": "Переносы, бывшие в файле, сохраняются; строка после `//` не попадает в комментарий; повторная раскладка ничего не меняет.",
+          "check": "pretty_js_tests.blood:81",
+          "state": "met"
+        },
+        {
+          "text": "Битый JS (лишние скобки, незакрытые строка, шаблон, regex, комментарий) открывается без ошибки, значащие байты не теряются.",
+          "check": "pretty_js_tests.blood:89",
+          "state": "met"
+        },
+        {
+          "text": "Результат больше 256 MB: исходный вид и причина в `pretty_error`; 100 KB вложенных `{` не блокируют сервер.",
+          "check": "pretty_js_tests.blood:97",
+          "state": "met"
+        },
+        {
+          "text": "`source=1` возвращает исходный текст в open, lines, find и search; `pretty: true` у развёрнутого; файл на диске не меняется.",
+          "check": "pretty_js_tests.blood:118",
+          "state": "met"
+        },
+        {
+          "text": "На 673 настоящих minified-файлах токены acorn до и после раскладки совпадают; расхождения разобраны.",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-3/tokens.log",
+          "state": "met"
+        },
+        {
+          "text": "mermaid.min.js (5,8 MB) открыт на живом сервере; время, память и поиск по папке замерены.",
+          "check": "/home/potato/.local/state/orchestration/paper-viewer/pretty-3/measure-branch.log",
+          "state": "met"
+        },
+        {
+          "text": "Раскладка JSON не изменилась (прежние тесты зелёные).",
+          "check": "pretty_tests.blood:29",
+          "state": "met"
+        },
+        {
+          "text": "docs/spec.md описывает новое поведение.",
+          "check": "docs/spec.md",
+          "state": "met"
+        }
+      ]
     },
     {
       "id": "nav-1",
