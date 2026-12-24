@@ -5,7 +5,7 @@ const STEP: u64 = 64
 /// Longer lines are cut for display: one minified line must not become a huge page.
 pub const MAX_SHOWN: u64 = 4000
 pub const MAX_FILE: u64 = 268_435_456
-/// How much text one request may lex to reach its first line. Beyond that, colors restart at the page.
+/// How much text one request may lex to reach its first line. Beyond that, see `Doc.after_jump`.
 const MAX_CATCH_UP: u64 = 33_554_432
 const OPEN_DOCS: u64 = 6
 /// How much of a file is looked at to tell text from binary.
@@ -100,7 +100,7 @@ pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
     let scratch: Vec<Token> = []
     let known = std.num.min(i / STEP, d.marks.len() - 1)
     let line = known * STEP
-    if d.starts[i] - d.starts[line] > MAX_CATCH_UP { return lx_start(d.lang) }
+    if d.starts[i] - d.starts[line] > MAX_CATCH_UP { return d.after_jump(known, i) }
     let lx = d.marks[known]
     while line < i {
         lex_skip(mut lx, d.grammar[0], d.shown_line(line), mut spans, mut scratch)
@@ -108,6 +108,25 @@ pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
         if line % STEP == 0 && d.marks.len() == line / STEP { d.marks.push(lx) }
     }
     lx
+}
+
+/// The state at line `i` when the text since checkpoint `known` is too long to read.
+/// Without a guess that holds, the page is left without colors: none are better than wrong ones.
+priv fn Doc.after_jump(d: Doc, known: u64, i: u64) -> Lx {
+    if d.lang.id == "sql" {
+        let k = i
+        while k > known * STEP {
+            k -= 1
+            // Most lines are told by their first byte.
+            let b = if d.starts[k] < d.text.len() { d.text.byte(d.starts[k]) } else { ' ' }
+            if b == '\\' && ends_rows(d.shown_line(k)) { return lx_start(d.lang) }
+            if b == 'C' && starts_rows(d.shown_line(k)) { return .Sql { lexer: syntax.start("sql"), data: true } }
+        }
+        // Neither a start nor an end of rows on the way: it is still as at the checkpoint.
+        return if d.marks[known] is .Sql { data: true, .. } { d.marks[known] } else { lx_start(d.lang) }
+    }
+    let by_line = d.lang.id == "json" || (d.lang.engine == .Table && d.lang.block_open.len() == 0 && d.lang.raw_quote.len() == 0)
+    if by_line { lx_start(d.lang) } else { .Plain }
 }
 
 /// The part of a line that is displayed.
