@@ -80,7 +80,7 @@ test "a file changed after it was opened is searched as it is now" {
         let root = std.sys.Fs.resolve(t.path())?
         std.sys.write_text(t.join("a.txt"), "old\n")?
         let docs: Vec<Doc> = []
-        open_doc(mut docs, root, "a.txt", no_rules())?
+        open_doc(mut docs, root, "a.txt", no_rules(), false)?
         std.sys.write_text(t.join("a.txt"), "-\nfresh text\n")?
         assert search(mut docs, root, ["a.txt"], any_case("old"), no_rules()).hits == 0
         let found = search(mut docs, root, ["a.txt"], any_case("fresh"), no_rules())
@@ -100,7 +100,7 @@ test "the answer does not depend on whether the file is open" {
         let docs: Vec<Doc> = []
         let closed = std.json.encode(search(mut docs, root, ["a.py"], any_case("needle"), no_rules()))
         assert docs.len() == 0
-        open_doc(mut docs, root, "a.py", no_rules())?
+        open_doc(mut docs, root, "a.py", no_rules(), false)?
         // A page from the end leaves lexer checkpoints behind, as reading the file does.
         assert docs[0].html(990, 991, []).len() == 1
         let open = std.json.encode(search(mut docs, root, ["a.py"], any_case("needle"), no_rules()))
@@ -117,7 +117,7 @@ test "a search leaves the open documents as they were" {
         let names: Vec<str> = []
         for i in 0..10 { names.push("$i.txt"); std.sys.write_text(t.join("$i.txt"), "needle $i\n")? }
         let docs: Vec<Doc> = []
-        for i in 0..6 { open_doc(mut docs, root, names[i], no_rules())? }
+        for i in 0..6 { open_doc(mut docs, root, names[i], no_rules(), false)? }
         assert search(mut docs, root, names, any_case("needle"), no_rules()).files.len() == 10
         assert docs.len() == 6
         for i in 0..6 { assert docs[i].path == std.path.join(root, names[i]) }
@@ -131,7 +131,7 @@ test "files that cannot be shown are passed over, open before or not" {
         let root = std.sys.Fs.resolve(t.path())?
         let names = ["gone.txt", "binary.txt", "big.txt"]
         let docs: Vec<Doc> = []
-        for n in names { std.sys.write_text(t.join(n), "needle\n")?; open_doc(mut docs, root, n, no_rules())? }
+        for n in names { std.sys.write_text(t.join(n), "needle\n")?; open_doc(mut docs, root, n, no_rules(), false)? }
         std.sys.write_text(t.join("good.txt"), "needle\n")?
         std.sys.Fs.remove(t.join("gone.txt"))?
         std.sys.write_text(t.join("binary.txt"), "needle\0\n")?
