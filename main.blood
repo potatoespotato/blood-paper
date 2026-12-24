@@ -162,7 +162,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
-                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search(mut s.docs, root, s.files, q, rules) })
+                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search_listed(mut s.docs, root, s.files, q, rules) })
             } },
             8 => json_text(std.sys.Fs.read_text(prefs) ?? "{}"),
             9 => save_prefs(req, prefs),
