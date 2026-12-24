@@ -48,6 +48,7 @@
 | Документов в памяти | 6 | `OPEN_DOCS`, `docs.blood` |
 | Время поиска | 2 с, затем частичный результат | `BUDGET_NS`, `search.blood` |
 | Совпадений в поиске | 500 | `MAX_HITS`, `search.blood` |
+| Файлов, читаемых поиском сразу | 4; файлы больше 4 MB — по одному | `READERS`, `LONG_FILE`, `search.blood` |
 | Последних папок | 30 | `MAX_FOLDERS`, `memory.blood` |
 | Размер схемы | `specs/diagrams.md` | `diagram.blood` |
 

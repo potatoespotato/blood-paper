@@ -285,3 +285,36 @@ test "a path that leaves the folder is told by its name" {
     for rel in ["", "a.txt", "dir/a.txt", "..a/b..", "a/...", "./a"] { assert stays_in(rel) }
     for rel in ["/etc/passwd", "..", "../a", "a/../../b", "a/..", "a\0b"] { assert !stays_in(rel) }
 }
+
+test "many files searched at once give what they give one by one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let paths: Vec<str> = []
+        for i in 0..700 {
+            let name = "f$i.txt"
+            std.sys.write_text(t.join(name), if i % 7 == 0 { "a\nNeedle $i\n" } else if i % 5 == 0 { "needle\0" } else { "-\n" })?
+            paths.push(name)
+        }
+        let row = ""
+        for _ in 0..300 { row.push("1,") }
+        std.sys.write_text(t.join("wide.json"), "[$row{\"needle\":1}]")?
+        let long = "needle\n"
+        for _ in 0..600_000 { long.push("filler\n") }
+        std.sys.write_text(t.join("long.txt"), long)?
+        paths.push("wide.json")
+        paths.push("gone.txt")
+        paths.push("long.txt")
+        let docs: Vec<Doc> = []
+        for word in ["needle", "needle 6", "nothing like it"] {
+            let one = search(mut docs, root, paths, any_case(word), no_rules())
+            let many = search_many(mut docs, root, paths, any_case(word), no_rules())
+            assert std.json.encode(one) == std.json.encode(many)
+        }
+        assert search_many(mut docs, root, paths, any_case("needle"), no_rules()).hits == 102
+        // The limit is for all portions together.
+        let full = search_many(mut docs, root, paths, any_case("l"), no_rules())
+        assert full.hits == 500 && full.partial
+    }
+}

@@ -116,7 +116,7 @@ pub fn mime_of(path: str) -> str {
 }
 
 /// `state` is the file with the folders seen. `web` replaces the built-in pages during development.
-layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } {
+layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } {
     let st: std.sync.Mutex<State> = std.sync.Mutex.new(State { docs: [], root: "", files: [], fonts: [] })
 
     fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
@@ -162,7 +162,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
-                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search(mut s.docs, root, s.files, q, rules) })
+                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search_many(mut s.docs, root, s.files, q, rules) })
             } } },
             8 => json_text(std.sys.Fs.read_text(prefs) ?? "{}"),
             9 => save_prefs(req, prefs),
@@ -387,7 +387,7 @@ pub fn main() -> u8 fails { std.sys.IoError, http.RouteConflict } {
         } }
         defer std.sys.Net.close_quiet(move listener)
         if handed { std.sys.Net.set_nonblocking(listener, true)? } else { show(address("http://paper.localhost:$port/", root, start), args.open) }
-        provide { Viewer(home, state, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(prefs, web, exe, started, handed) } {
+        provide { std.tasks.PoolTasks, Viewer(home, state, prefs, web), http.SseHub.Memory(http.SseHubConfig {}), http.WorkerLane.None, http.PipeLane.None, Live(prefs, web, exe, started, handed) } {
             http.serve_exchange_on(listener, http.ServeOptions { tick_ms: .Some(TICK_MS), drain_ms: 300 })?
         }
         // systemd starts the program again, the new build too, when somebody asks.
