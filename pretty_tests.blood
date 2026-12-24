@@ -135,8 +135,8 @@ test "a search takes the open document of the view it is about" {
         let rev = rev_of(root, "x.min.json", no_rules())
         // The open documents differ from the file, so the answer shows which one was searched.
         let docs: Vec<Doc> = [
-            Doc.view(full, rev, lang_of(full), [], "[\"laid\"]".clone(), false, BIG),
-            Doc.view(full, rev, lang_of(full), [], "[\"plain\"]".clone(), true, BIG),
+            Doc.view(full, rev, lang_of(full), [], "[\"laid\"]", false, BIG),
+            Doc.view(full, rev, lang_of(full), [], "[\"plain\"]", true, BIG),
         ]
         for source in [false, true] {
             let own = Query { needle: if source { "plain" } else { "laid" }, case_sensitive: true, word: false, source }
