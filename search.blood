@@ -5,10 +5,16 @@ const MAX_HITS: u64 = 500
 /// How many bytes are shown on each side of a match that is far into a long line.
 const SIDE: u64 = 80
 const BUDGET_NS: u64 = 2_000_000_000
+/// How many files are read at the same time. More threads gain little and each keeps memory of its own.
+const READERS: u64 = 4
+/// Longer files are read one at a time: four of them at once would take four times the memory.
+const LONG_FILE: u64 = 4_194_304
+/// The files looked through before the first ones are shown; every next portion is twice as large.
+const PORTION: u64 = 256
 
-/// Consecutive lines around one or more matches. `from` counts from 0.
+/// Consecutive lines around one or more matches. `from` counts from 0. `scope` are the declarations around the first match.
 @derive(std.Json)
-pub struct Hunk { pub from: u64, pub rows: Vec<str>, pub hits: Vec<u64> }
+pub struct Hunk { pub from: u64, pub rows: Vec<str>, pub hits: Vec<u64>, pub scope: Vec<ScopeLine> }
 
 @derive(std.Json)
 pub struct FileHits { pub path: str, pub lang: str, pub lines: u64, pub hunks: Vec<Hunk> }
@@ -50,6 +56,7 @@ priv fn offsets(hay: [u8], needle: [u8], word: bool, limit: u64) -> Vec<u64> {
 /// Turns match offsets into hunks, joining those whose context touches.
 pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
     let out: Vec<Hunk> = []
+    let around = Around {}
     let i: u64 = 0
     while i < at.len() {
         let line = line_of(d, at[i])
@@ -68,7 +75,9 @@ pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
             i += 1
         }
         let to = std.num.min(last + CONTEXT + 1, d.lines())
-        out.push(Hunk { from, rows: excerpt(mut d, from, to, marks), hits: hit_lines })
+        let rows = excerpt(mut d, from, to, marks)
+        let scope = scope_lines(mut d, hit_lines[0], from, mut around)
+        out.push(Hunk { from, rows, hits: hit_lines, scope })
     }
     out
 }
@@ -149,47 +158,116 @@ priv fn line_of(d: Doc, at: u64) -> u64 {
 }
 
 pub fn find_in(mut d: Doc, q: Query, limit: u64) -> (Vec<Hunk>, u64) {
+    let at = matches(d.text, q, limit)
+    let count = at.len()
+    (hunks_of(mut d, at, q.needle.len()), count)
+}
+
+/// Every match in `text` as an offset, up to `limit` of them. Folding keeps the length.
+priv fn matches(text: str, q: Query, limit: u64) -> Vec<u64> {
     let needle = std.bytes.Bytes.new()
     needle.push_str(q.needle)
-    let at = if q.case_sensitive {
-        offsets(std.bytes.of_str(d.text), needle, q.word, limit)
+    if q.case_sensitive {
+        offsets(std.bytes.of_str(text), needle, q.word, limit)
     } else {
         fold(mut needle)
         let hay = std.bytes.Bytes.new()
-        hay.push_str(d.text)
+        hay.push_str(text)
         fold(mut hay)
         offsets(hay, needle, q.word, limit)
     }
-    let count = at.len()
-    (hunks_of(mut d, at, needle.len()), count)
 }
 
 /// Searches `paths` in order until the hit limit or the time budget is reached.
 /// A file that is open in `docs` is not read again; the others are read for the search only, so `docs` stays as it is.
+/// The paths are taken as they are: `list_files` lists no links, and a path from a request has passed `stays_in`.
 pub fn search(mut docs: Vec<Doc>, root: str, paths: Vec<str>, q: Query, rules: Rules) -> Found needs { std.sys.Fs, std.sys.Clock } {
+    let found = Found { files: [], hits: 0, partial: false }
+    if q.needle.trim().len() > 0 { search_on(mut found, mut docs, root, paths, q, rules, std.sys.Clock.now() + BUDGET_NS) }
+    found
+}
+
+/// `search` for many files, with the same answer: several threads pick those that may have a match.
+pub fn search_many(mut docs: Vec<Doc>, root: str, paths: Vec<str>, q: Query, rules: Rules) -> Found needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let found = Found { files: [], hits: 0, partial: false }
     if q.needle.trim().len() == 0 { return found }
     let deadline = std.sys.Clock.now() + BUDGET_NS
-    for path in paths {
-        if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
-        let limit = MAX_HITS - found.hits
-        try {
-            let t = locate(root, path, rules, q.source)?
-            if open_at(docs, t) is .Some(i) {
-                add_hits(mut found, mut docs[i], path, q, limit)
-            } else {
-                let d = read_doc(move t, rules)?
-                add_hits(mut found, mut d, path, q, limit)
-            }
-        } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
+    let at: u64 = 0
+    let size = PORTION
+    while at < paths.len() && !found.partial {
+        let end = std.num.min(at + size, paths.len())
+        let picked = pick(root, paths, at, end, q, deadline)
+        search_on(mut found, mut docs, root, picked, q, rules, deadline)
+        if std.sys.Clock.now() > deadline { found.partial = true }
+        at = end
+        size *= 2
     }
     found
 }
 
-priv fn add_hits(mut found: Found, mut d: Doc, path: str, q: Query, limit: u64) {
-    let (hunks, count) = find_in(mut d, q, limit)
-    if count == 0 { return }
-    found.hits += count
+/// Those of `paths[from..to]` that `search` has to look at, in order.
+priv fn pick(root: str, paths: Vec<str>, from: u64, to: u64, q: Query, deadline: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(from)
+    let readers: Vec<u64> = []
+    for k in 0..READERS { readers.push(k) }
+    let parts = std.tasks.par_map(readers, { _k =>
+        let own: Vec<u64> = []
+        loop {
+            let i = next.fetch_add(1, std.sync.Ordering.Relaxed)
+            if i >= to || std.sys.Clock.now() > deadline { break }
+            if may_match(root, paths[i], q) { own.push(i) }
+        }
+        own
+    })
+    let all: Vec<u64> = []
+    for part in parts { for i in part { all.push(i) } }
+    all.sort()
+    let out: Vec<str> = []
+    for i in all { out.push(paths[i].clone()) }
+    out
+}
+
+/// Whether the file has a match. Also true when that takes more than its text to tell: long files are left to
+/// one thread, and text that may be laid out has to be searched as it is shown.
+priv fn may_match(root: str, path: str, q: Query) -> bool needs { std.sys.Fs } {
+    try {
+        let PlainFile { full, stat } = plain_file(std.path.join(root, path))?
+        if stat.len > LONG_FILE { return true }
+        let text = read_text(full, stat.len)?
+        (!q.source && looks_minified(path, text)) || matches(text, q, 1).len() > 0
+    } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => false }
+}
+
+priv fn search_on(mut found: Found, mut docs: Vec<Doc>, root: str, paths: Vec<str>, q: Query, rules: Rules, deadline: u64) needs { std.sys.Fs, std.sys.Clock } {
+    for path in paths {
+        if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
+        let limit = MAX_HITS - found.hits
+        try {
+            let PlainFile { full, stat } = plain_file(std.path.join(root, path))?
+            if docs.any({ d => d.path == full }) {
+                if open_at(docs, locate(root, path, rules, q.source)?) is .Some(i) {
+                    let at = matches(docs[i].text, q, limit)
+                    add_hits(mut found, mut docs[i], path, q, at)
+                    continue
+                }
+            }
+            let text = read_text(full, stat.len)?
+            // Text that may be laid out has to be searched as it is shown.
+            let as_is = q.source || !looks_minified(path, text)
+            let at: Vec<u64> = if as_is { matches(text, q, limit) } else { [] }
+            // Most files end here, before their language and lines are worked out.
+            if as_is && at.len() == 0 { continue }
+            let d = Doc.view(full, "", rules.lang(path), rules.own, move text, q.source, MAX_FILE)
+            if !as_is { at = matches(d.text, q, limit) }
+            add_hits(mut found, mut d, path, q, at)
+        } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
+    }
+}
+
+priv fn add_hits(mut found: Found, mut d: Doc, path: str, q: Query, at: Vec<u64>) {
+    if at.len() == 0 { return }
+    let hunks = hunks_of(mut d, at, q.needle.len())
+    found.hits += at.len()
     if found.hits >= MAX_HITS { found.partial = true }
     found.files.push(FileHits { path: path.clone(), lang: d.lang.id.clone(), lines: d.lines(), hunks })
 }

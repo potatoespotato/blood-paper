@@ -1,0 +1,93 @@
+namespace paper
+
+fn scoped(path: str, text: str, line: u64) -> Vec<u64> {
+    let d = Doc.new(path, "1", lang_of(path), [], text.clone())
+    scope_of(mut d, line)
+}
+
+test "the scope is the chain of declarations, without conditions and loops" {
+    let blood = "layer Viewer(home: str): http.App {\n    let st = 1\n\n    fn handle(req: str) -> str {\n        if a {\n            hit\n        }\n    }\n}\n"
+    assert scoped("a.blood", blood, 5) == [0, 3]
+    let py = "class A:\n    def one(self):\n        pass\n\n    async def two(self):\n        for x in y:\n            hit\n"
+    assert scoped("a.py", py, 6) == [0, 4]
+}
+
+test "a declaration is not in its own scope" {
+    let py = "class A:\n    def one(self):\n        pass\n"
+    assert scoped("a.py", py, 1) == [0]
+    assert scoped("a.py", py, 0) == []
+}
+
+test "text at the left edge of a string or comment does not end the scope" {
+    let py = "def f():\n    \"\"\"One\nclass of text\n    \"\"\"\n    hit\n"
+    assert scoped("a.py", py, 4) == [0]
+    // The match itself may be in such text.
+    assert scoped("a.py", py, 2) == [0]
+    let js = "function f() {\n// old();\n/*\nclass X\n*/\n  hit\n}\n"
+    assert scoped("a.js", js, 5) == [0]
+    let long = "def f():\n    \"\"\"One\n"
+    for _ in 0..1000 { long.push("text\n") }
+    long.push("    \"\"\"\n    hit\n")
+    assert scoped("a.py", long, 1003) == [0]
+    assert scoped("a.py", long, 900) == [0]
+}
+
+test "a header on many lines is found by its first one" {
+    assert scoped("a.py", "def f(\n    a,\n):\n    hit\n", 3) == [0]
+    assert scoped("a.rs", "impl A {\n    fn f(\n        a: u8,\n    ) -> u8 {\n        hit\n    }\n}\n", 4) == [0, 1]
+}
+
+test "tabs and blanks both make an indent" {
+    assert scoped("a.go", "func a() {\n\tif b {\n\t\thit\n\t}\n}\n", 2) == [0]
+    assert scoped("a.py", "class A:\n  def f():\n\thit\n", 2) == [0, 1]
+}
+
+test "variables are a scope at the left edge only" {
+    assert scoped("a.js", "const form = {\n  a: {\n    hit\n", 2) == [0]
+    assert scoped("a.js", "function f() {\n  const a = {\n    hit\n", 2) == [0]
+}
+
+test "words that only look like declarations are left out" {
+    assert declares("pub(crate) async fn a() {", false) && declares("extern \"C\" fn a() {", false)
+    assert declares("export default class extends B {", false) && declares("test \"a b\" {", false)
+    assert !declares("record = make(", true) && !declares("type(a)", true) && !declares("default:", true)
+    assert !declares("return function() {", false) && !declares("", true) && !declares("pub(", true)
+}
+
+test "files without declarations have no scope" {
+    assert scoped("a.txt", "class A:\n    hit\n", 1) == []
+    assert scoped("a.json", "{\n  \"class\": 1\n}\n", 1) == []
+    assert scoped("a.py", "", 0) == [] && scoped("a.py", "a", 9) == []
+    // Broken text only has to be survived.
+    for text in ["\"\"\"", ")\n)\n  (", "  \u{444}\n    }\n\t\t\n      x", "/*\n  /*\n    x"] {
+        for path in ["a.py", "a.js", "a.rs"] { for i in 0..5 { let _ = scoped(path, text, i) } }
+    }
+}
+
+test "an excerpt does not repeat the declarations it shows" {
+    let py = "class A:\n    x = 1\n    y = 2\n    z = 3\n    def f():\n        needle\n"
+    let d = Doc.new("a.py", "1", lang_of("a.py"), [], py.clone())
+    let (hunks, _) = find_in(mut d, Query { needle: "needle", case_sensitive: true, word: false }, 10)
+    assert hunks[0].from == 3 && hunks[0].scope.len() == 1
+    assert hunks[0].scope[0].line == 0 && hunks[0].scope[0].html.contains("class")
+}
+
+test "matches one after another get the scope each would get alone" {
+    let texts = [
+        ("a.py", "class A:\n    x\n    def f(\n        a,\n    ):\n        x\n# x\n        \"\"\"x\nx\n  x\n        \"\"\"\n        if a:\n            x\n        x\n    x\n    def g():\n        x\nx\ndef h():\n    x\n"),
+        ("a.rs", "impl A {\n    x\n    fn f(\n        x\n    ) -> u8 {\n        x\n    }\n    /* x\nx\n    */\n    fn g() {\n        if x {\n            x\n        } else {\n            x\n        }\n    }\n}\nx\n"),
+    ]
+    for (path, text) in texts {
+        let d = Doc.new(path, "1", lang_of(path), [], text.clone())
+        for step in 1..6 {
+            let around = Around {}
+            let i: u64 = 0
+            while i < d.lines() {
+                let shown: Vec<u64> = []
+                for l in scope_lines(mut d, i, i, mut around) { shown.push(l.line) }
+                assert shown == scope_of(mut d, i)
+                i += step
+            }
+        }
+    }
+}

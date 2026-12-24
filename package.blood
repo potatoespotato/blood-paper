@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     entry: "paper.main"
     toolchain: "0.0.22"
-    ffi: Ffi { symbols: ["execve"] }
+    ffi: Ffi { symbols: ["execve", "mallopt"] }
     deps: [
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "md", source: .Blood }

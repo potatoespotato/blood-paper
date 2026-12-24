@@ -73,7 +73,7 @@ function FileCard({ file, source }) {
     </section>`;
 }
 
-/** One excerpt. A click on a line opens the file there; the bars above and below show more of it. */
+/** One excerpt under the declarations it is in. A click on a line opens the file there; the bars above and below show more of it. */
 function Hunk({ file, hunk, source, open }) {
   const part = useSignal({ from: hunk.from, rows: hunk.rows });
   const busy = useSignal(false);
@@ -90,14 +90,19 @@ function Hunk({ file, hunk, source, open }) {
     busy.value = false;
   };
   const up = () => { const start = Math.max(0, from - MORE_LINES); return more(start, from - start, (next) => ({ from: start, rows: [...next, ...rows] })); };
+  // Declarations that came into sight are not shown twice.
+  const scope = hunk.scope.filter(({ line }) => line < from);
   const down = () => more(to, MORE_LINES, (next) => ({ from, rows: [...rows, ...next] }));
+  const lines = { '--row-h': `${rowHeight.value}px`, '--gutter-w': `${String(file.lines).length + 3}ch` };
+  const row = (line, text, kind) => html`
+    <div key=${line} class=${kind} dangerouslySetInnerHTML=${{ __html: rowHtml(line + 1, text) }}
+      onClick=${() => { if (getSelection().isCollapsed) open(line); }}></div>`;
   return html`
     <div class="hunk">
+      ${scope.length > 0 && html`<div class="rows scope" data-lang=${file.lang} style=${lines}>${scope.map(({ line, html: text }) => row(line, text, 'row'))}</div>`}
       ${from > 0 && html`<button type="button" class="more" disabled=${busy.value} onClick=${up}>↑ ещё</button>`}
-      <div class="rows" data-lang=${file.lang} style=${{ '--row-h': `${rowHeight.value}px`, '--gutter-w': `${String(file.lines).length + 3}ch` }}>
-        ${rows.map((row, k) => html`
-          <div key=${from + k} class=${hunk.hits.includes(from + k) ? 'row hit' : 'row'} dangerouslySetInnerHTML=${{ __html: rowHtml(from + k + 1, row) }}
-            onClick=${() => { if (getSelection().isCollapsed) open(from + k); }}></div>`)}
+      <div class="rows" data-lang=${file.lang} style=${lines}>
+        ${rows.map((text, k) => row(from + k, text, hunk.hits.includes(from + k) ? 'row hit' : 'row'))}
       </div>
       ${to < file.lines && html`<button type="button" class="more" disabled=${busy.value} onClick=${down}>↓ ещё</button>`}
     </div>`;

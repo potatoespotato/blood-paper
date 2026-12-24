@@ -1,13 +1,15 @@
 namespace paper
 
 /// A lexer checkpoint is kept every this many lines.
-const STEP: u64 = 256
+const STEP: u64 = 64
 /// Longer lines are cut for display: one minified line must not become a huge page.
 pub const MAX_SHOWN: u64 = 4000
 pub const MAX_FILE: u64 = 268_435_456
 /// How much text one request may lex to reach its first line. Beyond that, colors restart at the page.
 const MAX_CATCH_UP: u64 = 33_554_432
 const OPEN_DOCS: u64 = 6
+/// How much of a file is looked at to tell text from binary.
+const HEAD: u64 = 8192
 
 pub struct Doc {
     /// The full path.
@@ -142,6 +144,13 @@ pub fn Doc.row(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     out.to_str() ?? ""
 }
 
+/// Whether `rel` names something below the folder it is relative to. Only the name is looked at, not the disk.
+pub fn stays_in(rel: str) -> bool {
+    if rel.starts_with("/") || rel.contains("\0") { return false }
+    for step in rel.split("/") { if step == ".." { return false } }
+    true
+}
+
 /// The path of `rel` when it is a file inside `root`, following links.
 pub fn inside(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
     if !root.starts_with("/") || rel.len() == 0 || rel.contains("\0") { return .None }
@@ -165,17 +174,25 @@ pub enum OpenError { Missing, TooBig, Binary }
 
 /// A file that may be shown, and how: all that decides whether an open document still fits.
 /// Minified JSON is laid out unless `source`; the two views are documents of their own with the same revision.
-pub struct Target { pub full: str, pub lang: Lang, pub rev: str, pub source: bool }
+pub struct Target { pub full: str, pub lang: Lang, pub rev: str, pub source: bool, pub len: u64 }
 
-/// Finds the file for `rel` without reading it.
-pub fn locate(root: str, rel: str, rules: Rules, source: bool) -> Target needs { std.sys.Fs } fails { OpenError } {
-    let .Some(full) = inside(root, rel) else { fail OpenError.Missing }
+/// A regular file inside a root, not too big to open.
+pub struct PlainFile { pub full: str, pub stat: std.sys.Stat }
+
+pub fn plain_file(move full: str) -> PlainFile needs { std.sys.Fs } fails { OpenError } {
     let stat = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
     if stat.kind != std.sys.FileKind.File { fail OpenError.Missing }
     if stat.len > MAX_FILE { fail OpenError.TooBig }
+    PlainFile { full, stat }
+}
+
+/// Finds the file for `rel` without reading it.
+pub fn locate(root: str, rel: str, rules: Rules, source: bool) -> Target needs { std.sys.Fs } fails { OpenError } {
+    let .Some(path) = inside(root, rel) else { fail OpenError.Missing }
+    let PlainFile { full, stat } = plain_file(move path)?
     let lang = rules.lang(rel)
     let rev = revision(stat, lang, rules)
-    Target { full, lang: move lang, rev, source }
+    Target { full, lang: move lang, rev, source, len: stat.len }
 }
 
 /// Where the document for `t` is in `docs`, unless the file or its language has changed.
@@ -187,11 +204,30 @@ pub fn open_at(docs: Vec<Doc>, t: Target) -> Option<u64> {
 }
 
 pub fn read_doc(move t: Target, rules: Rules) -> Doc needs { std.sys.Fs } fails { OpenError } {
-    let Target { full, lang, rev, source } = move t
+    let Target { full, lang, rev, source, len } = move t
+    let text = read_text(full, len)?
+    Doc.view(full, rev, move lang, rules.own, move text, source, MAX_FILE)
+}
+
+/// The text of a file of `len` bytes. A zero byte near the start means a binary file, and no more of it is read.
+pub fn read_text(full: str, len: u64) -> str needs { std.sys.Fs } fails { OpenError } {
+    if len > HEAD {
+        let bytes = try {
+            let fd = std.sys.Fs.open_os(std.path.OsPath.from_str(full), std.sys.OpenHow.Read)?
+            defer std.sys.Fs.close_quiet(move fd)
+            if is_binary(std.sys.Fs.read_exact_at(fd, 0, HEAD)?) { fail OpenError.Binary }
+            std.sys.Fs.read_regular_bounded_fd(fd, MAX_FILE)?
+        } catch { std.sys.IoError { .. } => fail OpenError.Missing, _ => ? }
+        return std.text.from_utf8_lossy(bytes)
+    }
     let bytes = try { std.sys.Fs.read(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
-    let head = std.num.min(bytes.len(), 8192)
-    if std.bytes.find_byte(bytes, 0, head, 0) < head { fail OpenError.Binary }
-    Doc.view(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes), source, MAX_FILE)
+    if is_binary(bytes) { fail OpenError.Binary }
+    std.text.from_utf8_lossy(bytes)
+}
+
+priv fn is_binary(bytes: [u8]) -> bool {
+    let head = std.num.min(bytes.len(), HEAD)
+    std.bytes.find_byte(bytes, 0, head, 0) < head
 }
 
 /// Moves the document for `rel` to the end of `docs`, reading it again when the file or its language has changed.

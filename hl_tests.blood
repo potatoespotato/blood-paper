@@ -50,3 +50,23 @@ test "folding keeps offsets" {
     assert b.len() == before
     assert b.to_str()? == "привет ёж, ряд a"
 }
+
+test "folding many bytes at once gives what folding one by one does" {
+    let parts = ["ABC xyz @[`{ 09", "ПРИВЕТ Ёж", "Ünï Σ 漢字", "ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ", "Я", "\u{42F}a\u{401}B"]
+    for shift in 0..70 {
+        let text = ""
+        for _ in 0..shift { text.push("Q") }
+        for p in parts { text.push(p); text.push("\n") }
+        for cut in 0..3 {
+            let fast = std.bytes.Bytes.new()
+            fast.push_bytes(std.bytes.of_str(text)[0..text.len() - cut])
+            let slow = std.bytes.Bytes.new()
+            slow.push_bytes(std.bytes.of_str(text)[0..text.len() - cut])
+            fold(mut fast)
+            let n = slow.len()
+            let all = slow.slice_mut(0, n)
+            let _ = fold_bytes(mut all, 0, n)
+            assert fast.view_of() == slow.view_of()
+        }
+    }
+}

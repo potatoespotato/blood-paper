@@ -34,6 +34,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
 | Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
+| Объявления над фрагментом поиска | `scope.blood` | `docs/decisions/0006-scope-by-indent.md` |
 | Разворот minified-файлов | `pretty.blood`, `pretty_js.blood` | `docs/specs/minified.md` |
 | Запуск, сон, последние папки | `wake.blood`, `memory.blood`, `scripts/install.sh` | `docs/specs/launch.md` |
 | Место вкладки, показ файла | `web/state.mjs`, `web/view.mjs` | `docs/architecture.md` |
@@ -47,7 +48,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 ## Правила
 
 Всегда:
-- получайте путь к файлу проекта только через `inside()` (`docs.blood`);
+- открывайте файл по пути из запроса только через `inside()` (`docs.blood`); поиску хватает `stays_in()`, она не обращается к диску;
 - экранируйте текст в HTML через `push_escaped` или `push_line` (`text.blood`);
 - слушайте только `127.0.0.1`, проверяйте `Host` через `local_host` и не отвечайте другим сайтам;
 - после правки в `web/` запускайте `just build`, иначе `assets.blood` устареет;
