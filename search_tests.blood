@@ -259,7 +259,7 @@ test "minified text of a language set by the user is searched as shown" {
     }
 }
 
-test "links are not listed, and a named one is not followed out of the folder" {
+test "links are not listed" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.new()?
         defer { std.r#test.TempDir.close(move t) ?? () }
@@ -273,11 +273,15 @@ test "links are not listed, and a named one is not followed out of the folder" {
         let files = list_files(root, 100)
         assert files == ["a.txt"]
         let docs: Vec<Doc> = []
-        assert search_listed(mut docs, root, files, any_case("needle"), no_rules()).hits == 1
-        assert search(mut docs, root, ["link.txt", "up/out.txt", "../out.txt"], any_case("needle"), no_rules()).hits == 0
+        assert search(mut docs, root, files, any_case("needle"), no_rules()).hits == 1
         // An open file is found in memory by its listed name too.
         open_doc(mut docs, root, "a.txt", no_rules(), false)?
         docs[0].text = "changed"
-        assert search_listed(mut docs, root, files, any_case("changed"), no_rules()).hits == 1
+        assert search(mut docs, root, files, any_case("changed"), no_rules()).hits == 1
     }
+}
+
+test "a path that leaves the folder is told by its name" {
+    for rel in ["", "a.txt", "dir/a.txt", "..a/b..", "a/...", "./a"] { assert stays_in(rel) }
+    for rel in ["/etc/passwd", "..", "../a", "a/../../b", "a/..", "a\0b"] { assert !stays_in(rel) }
 }

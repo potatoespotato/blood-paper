@@ -48,7 +48,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 ## Правила
 
 Всегда:
-- получайте путь из запроса только через `inside()` (`docs.blood`); без неё обходится лишь поиск по списку из `list_files`;
+- открывайте файл по пути из запроса только через `inside()` (`docs.blood`); поиску хватает `stays_in()`, она не обращается к диску;
 - экранируйте текст в HTML через `push_escaped` или `push_line` (`text.blood`);
 - слушайте только `127.0.0.1`, проверяйте `Host` через `local_host` и не отвечайте другим сайтам;
 - после правки в `web/` запускайте `just build`, иначе `assets.blood` устареет;

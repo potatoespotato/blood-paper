@@ -157,13 +157,13 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
-            7 => st.with { mut s => {
+            7 => if !stays_in(param(req, "p")) { refuse(404, "file not found") } else { st.with { mut s => {
                 let q = query_of(req)
                 let only = param(req, "p")
                 let rules = Rules.parse(std.sys.Fs.read_text(prefs) ?? "")
                 if only.len() == 0 && s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
-                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search_listed(mut s.docs, root, s.files, q, rules) })
-            } },
+                http.Response.json(200, if only.len() > 0 { search(mut s.docs, root, [only], q, rules) } else { search(mut s.docs, root, s.files, q, rules) })
+            } } },
             8 => json_text(std.sys.Fs.read_text(prefs) ?? "{}"),
             9 => save_prefs(req, prefs),
             10 => raw(root, param(req, "p")),
