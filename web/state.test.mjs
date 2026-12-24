@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { firstPlace, go, place, remember, readScroll, root } from './state.mjs';
+import { firstPlace, go, place, remember, readScroll, root, saveVisit, shown } from './state.mjs';
 import { foldersOf, treeOf } from './tree.mjs';
 import { groupsWith } from './settings.mjs';
 import { split, wanted } from './folders.mjs';
@@ -30,6 +30,30 @@ test('leaving a place keeps how far it was scrolled, and the same place is not e
   assert.deepEqual(place.value, { root: '/r', q: 'x', word: true });
   remember();
   assert.equal(entries.at(-1).line, 40);
+});
+
+test('the text as in the file is a place of its own', () => {
+  entries.length = 0;
+  entries.push({});
+  readScroll(() => ({ line: 7 }));
+  go({ p: 'min.json' });
+  go({ p: 'min.json', source: true });
+  go({ p: 'min.json', source: true });
+  assert.deepEqual(entries.slice(1), [{ root: '/r', p: 'min.json', line: 7 }, { root: '/r', p: 'min.json', source: true }]);
+});
+
+test('a line of the source is not saved for the next start, which shows the text laid out', async (t) => {
+  const saved = [];
+  globalThis.document = { hidden: false };
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => { saved.push(JSON.parse(body)); return { ok: true, json: async () => ({}) }; });
+  readScroll(() => ({ line: 7 }));
+  for (const source of [false, true]) {
+    shown.value = { path: 'min.json', info: { source }, coded: true };
+    saveVisit();
+  }
+  await new Promise((done) => setTimeout(done));
+  delete globalThis.document;
+  assert.deepEqual(saved.map(({ path, line }) => [path, line]), [['min.json', 7], ['min.json', 0]]);
 });
 
 test('files make a tree', () => {

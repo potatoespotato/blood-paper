@@ -27,8 +27,11 @@ export function asked() {
 function submit() {
   const query = asked();
   if (!query) return;
-  const here = form.here.value && (shown.value.path ?? shown.value.query?.p);
-  go({ ...query, ...(here && { p: here }) });
+  const { path, info, query: last } = shown.value;
+  const here = form.here.value && (path ?? last?.p);
+  // The file is searched as it is shown.
+  const source = path ? info.source : last?.source;
+  go({ ...query, ...(here && { p: here, ...(source && { source }) }) });
 }
 
 /** Puts the cursor into the search field, for one file or for all. */
@@ -55,21 +58,23 @@ export function SearchForm({ step }) {
     </form>`;
 }
 
-export function Hits({ found, top, view }) {
+/** `source` when the file was searched as it is, not laid out. */
+export function Hits({ found, source, top, view }) {
   useLayoutEffect(() => { view().scrollTop = top; }, []);
-  return html`<div class="hits">${found.files.map((file) => html`<${FileCard} key=${file.path} file=${file} />`)}</div>`;
+  return html`<div class="hits">${found.files.map((file) => html`<${FileCard} key=${file.path} file=${file} source=${source} />`)}</div>`;
 }
 
-function FileCard({ file }) {
+function FileCard({ file, source }) {
+  const open = (line) => go({ p: file.path, l: line, ...(source && { source }) });
   return html`
     <section class="file">
-      <h2 onClick=${() => go({ p: file.path, l: file.hunks[0].hits[0] })}>${file.path}</h2>
-      ${file.hunks.map((hunk) => html`<${Hunk} key=${hunk.from} file=${file} hunk=${hunk} />`)}
+      <h2 onClick=${() => open(file.hunks[0].hits[0])}>${file.path}</h2>
+      ${file.hunks.map((hunk) => html`<${Hunk} key=${hunk.from} file=${file} hunk=${hunk} source=${source} open=${open} />`)}
     </section>`;
 }
 
 /** One excerpt. A click on a line opens the file there; the bars above and below show more of it. */
-function Hunk({ file, hunk }) {
+function Hunk({ file, hunk, source, open }) {
   const part = useSignal({ from: hunk.from, rows: hunk.rows });
   const busy = useSignal(false);
   const { from, rows } = part.value;
@@ -77,7 +82,7 @@ function Hunk({ file, hunk }) {
   const more = async (start, count, join) => {
     busy.value = true;
     try {
-      const page = await ask('/api/lines', { p: file.path, from: start, count });
+      const page = await ask('/api/lines', { p: file.path, from: start, count, ...(source && { source: 1 }) });
       part.value = join(page.rows);
     } catch (error) {
       status.value = error.message;
@@ -92,7 +97,7 @@ function Hunk({ file, hunk }) {
       <div class="rows" data-lang=${file.lang} style=${{ '--row-h': `${rowHeight.value}px`, '--gutter-w': `${String(file.lines).length + 3}ch` }}>
         ${rows.map((row, k) => html`
           <div key=${from + k} class=${hunk.hits.includes(from + k) ? 'row hit' : 'row'} dangerouslySetInnerHTML=${{ __html: rowHtml(from + k + 1, row) }}
-            onClick=${() => { if (getSelection().isCollapsed) go({ p: file.path, l: from + k }); }}></div>`)}
+            onClick=${() => { if (getSelection().isCollapsed) open(from + k); }}></div>`)}
       </div>
       ${to < file.lines && html`<button type="button" class="more" disabled=${busy.value} onClick=${down}>↓ ещё</button>`}
     </div>`;

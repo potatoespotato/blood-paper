@@ -76,26 +76,28 @@ async function navigate(at) {
 /** A query as the server takes it. */
 const asParams = (query) => query && { q: query.q, ...(query.case && { case: 1 }), ...(query.word && { word: 1 }) };
 
+const asSource = (source) => source && { source: 1 };
+
 async function showSearch(at, mine) {
-  const { q, p } = at;
+  const { q, p, source } = at;
   status.value = 'поиск…';
-  const found = await ask('/api/search', { ...asParams(at), ...(p && { p }) });
+  const found = await ask('/api/search', { ...asParams(at), ...(p && { p, ...asSource(source) }) });
   if (mine !== turn) return;
   shown.value = { found, query: at };
   toc.value = null;
   document.title = `${q} — ${folderName()}`;
   status.value = `${found.hits} совпадений в ${found.files.length} файлах${found.partial ? ' · показана только часть, уточните запрос' : ''}`;
-  put(found.files.length ? { hits: found } : { note: 'Ничего не найдено.' });
+  put(found.files.length ? { hits: found, source } : { note: 'Ничего не найдено.' });
 }
 
 /** What a file is; `at` in the answer is the row where `line` starts. */
-async function openInfo(path, line) {
+async function openInfo(path, line, source) {
   const { wrap } = prefs.value;
-  return { ...await ask('/api/open', { p: path, line, wrap }), line, wrap };
+  return { ...await ask('/api/open', { p: path, line, wrap, ...asSource(source) }), line, wrap, source: Boolean(source) };
 }
 
-async function showFile({ p: path, l: mark = -1, code, line, top }, mine) {
-  const info = await openInfo(path, line ?? Math.max(mark, 0));
+async function showFile({ p: path, l: mark = -1, code, source, line, top }, mine) {
+  const info = await openInfo(path, line ?? Math.max(mark, 0), source);
   if (mine !== turn) return;
   // Markdown opens as a page; its source is only shown when a search result leads to a line of it.
   const coded = info.kind !== 'image' && (mark >= 0 || (info.kind === 'html' ? Boolean(code) : !isSheet(info)));
@@ -131,7 +133,7 @@ function showCode(info, row, mark = -1, exact = true) {
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
-    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asParams(sought) }),
+    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asParams(sought) }),
     onStale: () => reload(),
     onMove: (at) => {
       if (remark && Math.abs((list?.topRow ?? Infinity) - remark.row) > 1) remark = null;
@@ -149,7 +151,7 @@ async function showMarkdown(info, mine, top = 0) {
   const ids = new Set();
   let parts = 1;
   for (let part = 0; part < parts; part++) {
-    const answer = await ask('/api/md', { p: path, part });
+    const answer = await ask('/api/md', { p: path, part, ...asSource(info.source) });
     if (mine !== turn) return;
     parts = answer.parts;
     const box = makePart(sheet, answer.html, path, ids);
@@ -167,12 +169,12 @@ async function showMarkdown(info, mine, top = 0) {
 
 /** Shows the file again after it, or the way it is shown, has changed; the place is kept. */
 export async function reload() {
-  const { path, coded } = shown.value;
+  const { path, coded, info: before } = shown.value;
   if (!path || loading) return;
   const mine = ++turn;
   const { top } = scroll();
   try {
-    const info = await openInfo(path, list?.topLine ?? 0);
+    const info = await openInfo(path, list?.topLine ?? 0, before.source);
     if (mine !== turn) return;
     shown.value = { path, info, coded };
     await draw(mine, { top, row: info.at });
@@ -216,7 +218,7 @@ export async function stepMatch(back) {
   const { path, info } = shown.value;
   stepping = true;
   try {
-    const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...(back && { back: 1 }) });
+    const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...asSource(info.source), ...(back && { back: 1 }) });
     if (mine !== turn || !await caughtUp(found.rev)) return;
     markMatches(query);
     if (!found.found) { say('Ничего не найдено'); return; }
@@ -235,9 +237,9 @@ export async function stepMatch(back) {
 export async function goToLine(number) {
   if (!list) return;
   const mine = turn;
-  const { path } = shown.value;
+  const { path, info: { source } } = shown.value;
   try {
-    const info = await openInfo(path, number - 1);
+    const info = await openInfo(path, number - 1, source);
     if (mine !== turn || !await caughtUp(info.rev)) return;
     match = remark = null;
     list.goTo(info.at, Math.min(number, info.lines) - 1);
@@ -343,13 +345,31 @@ export function start() {
 }
 
 export function View() {
-  const { note, hits } = body.value;
+  const { note, hits, source } = body.value;
   return html`
     <section class="view" tabindex="-1" ref=${(el) => { if (el) view = el; }}>
       ${note !== undefined && html`<p class="note">${note}</p>`}
-      ${hits && html`<${Hits} key=${hits} found=${hits} top=${shown.value.query?.top ?? 0} view=${() => view} />`}
+      ${hits && html`<${Hits} key=${hits} found=${hits} source=${source} top=${shown.value.query?.top ?? 0} view=${() => view} />`}
       <div class="content" ref=${(el) => { if (el) content = el; }}></div>
     </section>`;
+}
+
+/** Switches between the text laid out and as it is in the file. */
+export function SourceButton() {
+  const { info, coded, path } = shown.value;
+  if (!coded || isSheet(info) || !(info.pretty || info.source)) return null;
+  // An HTML file would open as a page without `code`.
+  const code = info.kind === 'html' && { code: true };
+  return html`<button class="btn" type="button" title="Показать текст без разворота" aria-pressed=${String(info.source)}
+    onClick=${() => go({ p: path, ...code, ...(!info.source && { source: true }) })}>как в файле</button>`;
+}
+
+/** Tells whether the text on screen is laid out, or why it is not. */
+export function LayoutNote() {
+  const { info, coded } = shown.value;
+  if (!coded) return null;
+  if (info.pretty) return html`<span title="Номера строк не совпадают с файлом">развёрнуто</span>`;
+  return info.pretty_error ? html`<span>не развёрнуто: ${info.pretty_error}</span>` : null;
 }
 
 /** Whether the scripts of an HTML file may run, and whether it is shown as a page or as code. */
