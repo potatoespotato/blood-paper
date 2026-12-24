@@ -36,10 +36,20 @@ pub fn decoded(path: str) -> str {
 
 priv struct PagePath { root: str, path: str }
 
-/// The folder, encoded as one step of the address, and the file in it.
+/// Splits the address `N/folder/file`: the first N steps after the number are the folder.
+/// The server takes no encoded slashes, and relative links in the page need the plain path.
 pub fn page_parts(address: str) -> PagePath {
     let cut = address.find("/") ?? address.len()
-    PagePath { root: decoded(address[0..cut]), path: if cut < address.len() { decoded(address[cut + 1..address.len()]) } else { "" } }
+    let left = std.num.parse_u64(address[0..cut]) ?? return PagePath { root: "", path: "" }
+    for at in cut..address.len() {
+        if address.byte(at) != '/' { continue }
+        if left == 0 {
+            let root = if at == cut { "/" } else { decoded(address[cut..at]) }
+            return PagePath { root, path: decoded(address[at + 1..address.len()]) }
+        }
+        left -= 1
+    }
+    PagePath { root: "", path: "" }
 }
 
 /// A file as the page's own address, so that relative links in it work.

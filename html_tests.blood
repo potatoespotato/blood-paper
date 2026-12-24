@@ -20,3 +20,21 @@ test "only a trusted page runs scripts, and none shares the origin of paper" {
     assert full.contains("allow-scripts")
     assert !plain.contains("allow-same-origin") && !full.contains("allow-same-origin")
 }
+
+test "the address of a page says how many steps are its folder" {
+    let at = page_parts("2/home/a%20b/docs/c.html")
+    assert at.root == "/home/a b" && at.path == "docs/c.html"
+    assert page_parts("0/etc/a.html").root == "/" && page_parts("0/etc/a.html").path == "etc/a.html"
+    assert page_parts("9/home/a.html").root == ""
+    assert page_parts("x/home/a.html").root == ""
+    assert page_parts("2").root == ""
+}
+
+test "without a full folder path nothing is inside" {
+    provide { std.sys.Host } {
+        assert inside("", "/etc/passwd") is .None
+        assert inside("etc", "passwd") is .None
+        assert inside("/etc", "../etc-other") is .None
+        assert inside("/etc", "passwd") is .Some(_)
+    }
+}

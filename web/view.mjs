@@ -108,7 +108,9 @@ function showPage(info) {
   const frame = document.createElement('iframe');
   frame.className = 'page';
   frame.setAttribute('sandbox', `allow-popups allow-popups-to-escape-sandbox${trustedBy(prefs.value.trusted, info.dir).length ? ' allow-scripts allow-forms allow-modals' : ''}`);
-  frame.src = `/page/${encodeURIComponent(root.value)}/${info.path.split('/').map(encodeURIComponent).join('/')}`;
+  // The server has to know how many steps of the path are the folder.
+  const steps = root.value.split('/').filter(Boolean);
+  frame.src = `/page/${[steps.length, ...steps, ...info.path.split('/')].map(encodeURIComponent).join('/')}`;
   status.value = 'html';
   put({}, frame);
 }

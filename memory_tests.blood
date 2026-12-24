@@ -35,12 +35,6 @@ test "a typed path may start at home" {
     assert typed_path("/etc", "/home/me") == "/etc"
 }
 
-test "a page names its folder first" {
-    assert page_parts("%2Fhome%2Fme/a%20b/c.html").root == "/home/me"
-    assert page_parts("%2Fhome%2Fme/a%20b/c.html").path == "a b/c.html"
-    assert page_parts("%2F").path == ""
-}
-
 test "an address opens a folder and a file" {
     assert address("http://x/", "", "") == "http://x/"
     assert address("http://x/", "/a b", "c&d.md") == "http://x/?root=%2Fa%20b&p=c%26d.md"

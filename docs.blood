@@ -106,7 +106,7 @@ pub fn Doc.html(mut d: Doc, from: u64, to: u64, hits: Vec<Vec<Hit>>) -> Vec<str>
 
 /// The path of `rel` when it is a file inside `root`, following links.
 pub fn inside(root: str, rel: str) -> Option<str> needs { std.sys.Fs } {
-    if rel.len() == 0 || rel.contains("\0") { return .None }
+    if !root.starts_with("/") || rel.len() == 0 || rel.contains("\0") { return .None }
     let full = std.sys.Fs.resolve(std.path.join(root, rel)) ?? return .None
     let prefix = if root == "/" { "/" } else { "$root/" }
     if full.starts_with(prefix) { .Some(full) } else { .None }
