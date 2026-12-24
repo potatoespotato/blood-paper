@@ -1,0 +1,126 @@
+namespace paper
+
+const BIG: u64 = 1_000_000
+
+fn laid(text: str) -> str { lay_out(text, BIG) ?? "too large" }
+
+/// `text` without the blanks outside strings.
+fn squeezed(text: str) -> str {
+    let s = std.bytes.of_str(text)
+    let out = std.bytes.Bytes.new()
+    let inside = false
+    let i: u64 = 0
+    while i < s.len() {
+        if inside && s[i] == '\\' && i + 1 < s.len() { out.push_bytes(s[i..i + 2]); i += 2; continue }
+        if s[i] == '"' { inside = !inside }
+        if inside || !(s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t') { out.push_byte(s[i]) }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+fn long_line(n: u64) -> str {
+    let s = "["
+    while s.len() < n - 1 { s.push("1") }
+    s.push("]")
+    s
+}
+
+test "every value gets a line and an indent" {
+    assert laid("{\"a\":1,\"b\":[true,null],\"c\":{\"d\":-1.5e3}}") == "{\n  \"a\":1,\n  \"b\":[\n    true,\n    null\n  ],\n  \"c\":{\n    \"d\":-1.5e3\n  }\n}"
+    assert laid("{\"a\":{},\"b\":[ ],\"c\":[[]]}") == "{\n  \"a\":{},\n  \"b\":[],\n  \"c\":[\n    []\n  ]\n}"
+    assert laid("") == "" && laid("[]") == "[]" && laid("7") == "7"
+}
+
+test "strings keep their brackets, commas and quotes" {
+    let text = "{\"a\":\"x,{[\\\"]}: \\\\\",\"б\":\"  два  \"}"
+    assert laid(text) == "{\n  \"a\":\"x,{[\\\"]}: \\\\\",\n  \"б\":\"  два  \"\n}"
+    assert squeezed(laid(text)) == text
+}
+
+test "text that is laid out already gets the same layout" {
+    let once = laid("{\"a\":[1,2,{\"b\":\"c d\"}],\"e\":{}}")
+    assert laid(once) == once
+    assert laid("{ \"a\" : 1 ,\r\n\t\"b\" : 2 }") == "{\n  \"a\":1,\n  \"b\":2\n}"
+}
+
+test "broken JSON loses nothing" {
+    for text in ["]}", "{\"a\":1}}]", "{\"a\":[1,2", "{\"a\":\"open", "[1,,2,]", "{]", "\"\\", "{\"a\":1}{\"a\":2}"] {
+        assert squeezed(laid(text)) == squeezed(text)
+    }
+    assert laid("[1,]") == "[\n  1,\n]"
+    assert laid("tru e") == "tru e"
+    // Without its quote a string ends with the line, and the rest is laid out as usual.
+    assert laid("[\"ab, c\n,[1]]") == "[\n  \"ab, c,\n  [\n    1\n  ]\n]"
+    // A comment does not swallow the line after it.
+    assert laid("[1, // one\n2]") == "[\n  1,\n  // one\n  2\n]"
+}
+
+test "deep nesting stops at the limit" {
+    let deep = ""
+    for _ in 0..100_000 { deep.push("[") }
+    assert lay_out(deep, BIG) is .None
+    assert lay_out("[1]", 6) is .None
+    assert lay_out("[1]", 7) is .Some(_)
+}
+
+test "only minified JSON is laid out" {
+    let json = lang_of("a.json")
+    assert wants_pretty("dir/a.MIN.json", json, "{}")
+    assert !wants_pretty("a.json", json, long_line(500))
+    assert wants_pretty("a.json", json, long_line(501))
+    // Line ends do not count, and one long line among short ones is not enough.
+    assert !wants_pretty("a.json", json, "${long_line(500)}\n")
+    assert !wants_pretty("a.json", json, "${long_line(900)}\n[]\n")
+    assert !wants_pretty("a.json", json, "")
+    for path in ["a.jsonl", "a.ndjson", "a.min.ndjson"] { assert !wants_pretty(path, lang_of(path), long_line(9000)) }
+    // The language decides, also one the user has chosen.
+    assert !wants_pretty("a.js", lang_of("a.js"), long_line(9000))
+    assert wants_pretty("a.conf", json, long_line(9000))
+    assert !wants_pretty("a.min.json", no_lang(), long_line(9000))
+}
+
+test "text that grows too large is shown as it is, with the reason" {
+    let d = Doc.view("a.min.json", "1", lang_of("a.json"), [], "[1,2]", false, 6)
+    assert !d.pretty && d.text == "[1,2]" && d.pretty_error.contains("larger than")
+}
+
+test "both views of a file are open side by side, and the file stays the same" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let text = "{\"a\":1,\"b\":2}"
+        std.sys.write_text(t.join("x.min.json"), text)?
+        std.sys.write_text(t.join("y.json"), text)?
+        let root = std.sys.Fs.resolve(t.path())?
+        let rules = Rules.parse("")
+        let docs: Vec<Doc> = []
+        open_doc(mut docs, root, "x.min.json", rules, false)?
+        assert docs[0].pretty && docs[0].lines() == 4 && docs[0].line(2) == "  \"b\":2"
+        open_doc(mut docs, root, "x.min.json", rules, true)?
+        assert docs.len() == 2 && !docs[1].pretty && docs[1].text == text
+        open_doc(mut docs, root, "x.min.json", rules, false)?
+        assert docs.len() == 2 && docs[1].pretty
+        // The revision is about the file, so the event stream knows it without reading the text.
+        assert docs[0].rev == docs[1].rev && docs[0].rev == rev_of(root, "x.min.json", rules)
+        // Other files have one view.
+        open_doc(mut docs, root, "y.json", rules, false)?
+        open_doc(mut docs, root, "y.json", rules, true)?
+        assert docs.len() == 3 && !docs[2].pretty && docs[2].pretty_error == ""
+        assert std.sys.Fs.read_text(std.path.join(root, "x.min.json"))? == text
+    }
+}
+
+test "a search counts the lines that are shown" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        std.sys.write_text(t.join("x.min.json"), "{\"a\":1,\"b\":2}")?
+        let root = std.sys.Fs.resolve(t.path())?
+        let q = Query { needle: "\"b\":2", case_sensitive: true, word: false }
+        let shown = search(root, ["x.min.json"], q, Rules.parse(""), false)
+        let source = search(root, ["x.min.json"], q, Rules.parse(""), true)
+        assert shown.files[0].hunks[0].hits == [2] && shown.files[0].lines == 4
+        assert source.files[0].hunks[0].hits == [0] && source.files[0].lines == 1
+    }
+}

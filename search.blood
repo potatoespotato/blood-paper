@@ -86,15 +86,15 @@ pub fn find_in(mut d: Doc, q: Query, limit: u64) -> (Vec<Hunk>, u64) {
     (hunks_of(mut d, at, needle.len()), count)
 }
 
-/// Searches `paths` in order until the hit limit or the time budget is reached.
-pub fn search(root: str, paths: Vec<str>, q: Query, rules: Rules) -> Found needs { std.sys.Fs, std.sys.Clock } {
+/// Searches the text of `paths` as it is shown, or as in the files when `source`, in order until the hit limit or the time budget is reached.
+pub fn search(root: str, paths: Vec<str>, q: Query, rules: Rules, source: bool) -> Found needs { std.sys.Fs, std.sys.Clock } {
     let found = Found { files: [], hits: 0, partial: false }
     if q.needle.trim().len() == 0 { return found }
     let deadline = std.sys.Clock.now() + BUDGET_NS
     for path in paths {
         if found.hits >= MAX_HITS || std.sys.Clock.now() > deadline { found.partial = true; break }
         let docs: Vec<Doc> = []
-        try { open_doc(mut docs, root, path, rules)? } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
+        try { open_doc(mut docs, root, path, rules, source)? } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
         let (hunks, count) = find_in(mut docs[0], q, MAX_HITS - found.hits)
         if count == 0 { continue }
         found.hits += count

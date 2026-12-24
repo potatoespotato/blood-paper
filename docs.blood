@@ -17,7 +17,14 @@ pub struct Doc {
     pub own: Vec<OwnWord>,
     /// The grammar for `lang`, made when the first line is colored: a search opens many files and shows few.
     pub grammar: Vec<Grammar>,
+    /// The text as shown: laid out when `pretty`.
     pub text: str,
+    /// Asked for as it is in the file, and whether the file looks the same when not.
+    pub source: bool,
+    pub alike: bool,
+    pub pretty: bool,
+    /// Why minified text is shown as it is.
+    pub pretty_error: str,
     /// Where each line starts, plus a last entry one past the final line.
     pub starts: Vec<u64>,
     pub width: u64,
@@ -43,7 +50,26 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
     }
     if n == 0 { starts.push(1) }
     let first = lx_start(lang)
-    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [] }
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [] }
+}
+
+/// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.
+pub fn Doc.view(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move text: str, source: bool, limit: u64) -> Doc {
+    let wanted = wants_pretty(path, lang, text)
+    let pretty = false
+    let error = ""
+    if wanted && !source {
+        match lay_out(text, limit) {
+            .Some(t) => { text = move t; pretty = true },
+            .None => error = "expanded text is larger than ${limit / 1_048_576} MB",
+        }
+    }
+    let d = Doc.new(path, rev, move lang, own, move text)
+    d.source = source
+    d.alike = !wanted
+    d.pretty = pretty
+    d.pretty_error = error
+    d
 }
 
 pub fn Doc.lines(d: Doc) -> u64 { d.starts.len() - 1 }
@@ -126,7 +152,8 @@ pub fn rev_of(root: str, rel: str, rules: Rules) -> str needs { std.sys.Fs } {
 pub enum OpenError { Missing, TooBig, Binary }
 
 /// Moves the document for `rel` to the end of `docs`, reading it again when the file or its language has changed.
-pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { std.sys.Fs } fails { OpenError } {
+/// Minified JSON is laid out unless `source`; the two views are documents of their own with the same revision.
+pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules, source: bool) needs { std.sys.Fs } fails { OpenError } {
     let .Some(full) = inside(root, rel) else { fail OpenError.Missing }
     let stat = try { std.sys.Fs.stat(full)? } catch { std.sys.IoError { .. } => fail OpenError.Missing }
     if stat.kind != std.sys.FileKind.File { fail OpenError.Missing }
@@ -134,7 +161,7 @@ pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { s
     let lang = rules.lang(rel)
     let rev = revision(stat, lang, rules)
     for i in 0..docs.len() {
-        if docs[i].path == full {
+        if docs[i].path == full && (docs[i].alike || docs[i].source == source) {
             let d = docs.remove(i) ?? break
             if d.rev == rev { docs.push(move d); return }
             break
@@ -144,7 +171,7 @@ pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules) needs { s
     let head = std.num.min(bytes.len(), 8192)
     if std.bytes.find_byte(bytes, 0, head, 0) < head { fail OpenError.Binary }
     if docs.len() >= OPEN_DOCS { let _oldest = docs.remove(0) ?? fail OpenError.Missing }
-    docs.push(Doc.new(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes)))
+    docs.push(Doc.view(full, rev, move lang, rules.own, std.text.from_utf8_lossy(bytes), source, MAX_FILE))
 }
 
 /// Files under `root` that Git does not ignore, relative to it.
