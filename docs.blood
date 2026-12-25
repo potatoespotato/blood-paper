@@ -38,6 +38,11 @@ pub struct Doc {
     pub tops: Vec<u64>,
     /// The rows of the lines too long to cut again for every page, in order.
     pub long: Vec<LongLine>,
+    /// The user's rules, and those for `lang` made ready together with `grammar`.
+    pub rules: Vec<MarkRule>,
+    pub markers: Vec<Marker>,
+    /// How many bytes the slow searches of rules may still read for the current answer.
+    pub effort: u64,
 }
 
 pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move text: str) -> Doc {
@@ -54,7 +59,7 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
     }
     if n == 0 { starts.push(1) }
     let first = lx_start(lang)
-    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [] }
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [], rules: [], markers: [], effort: EFFORT }
 }
 
 /// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.
@@ -89,12 +94,15 @@ pub fn Doc.line_end(d: Doc, i: u64) -> u64 {
 }
 
 pub fn Doc.prepare(mut d: Doc) {
-    if d.grammar.len() == 0 { d.grammar.push(Grammar.new(d.lang, d.own)) }
+    if d.grammar.len() > 0 { return }
+    d.grammar.push(Grammar.new(d.lang, d.own))
+    d.markers = markers_for(d.rules, d.lang.id)
 }
 
 /// The lexer state at the start of line `i`, extending the checkpoints on the way.
 pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
-    if d.lang.engine == .Plain { return .Plain }
+    // Lines of these have nothing to do with each other.
+    if d.lang.engine == .Plain || d.lang.engine == .Log { return lx_start(d.lang) }
     d.prepare()
     let spans: Vec<syntax.Span> = []
     let scratch: Vec<Token> = []
@@ -144,6 +152,7 @@ pub fn Doc.shown_line(d: Doc, i: u64) -> str {
 /// Lines `from..to` as HTML; `hits[i]` marks matches on line `from + i` when present.
 pub fn Doc.html(mut d: Doc, from: u64, to: u64, hits: Vec<Vec<Hit>>) -> Vec<str> {
     let lx = d.state_at(from)
+    d.effort = EFFORT
     let rows: Vec<str> = []
     for i in from..to { rows.push(d.row(i, mut lx, if i - from < hits.len() { hits[i - from] } else { [] })) }
     rows
@@ -157,6 +166,7 @@ pub fn Doc.row(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     let line = d.shown_line(i)
     let left = d.line_end(i) - d.starts[i] - line.len()
     lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+    d.apply_rules(line, mut tokens)
     let out = std.bytes.Bytes.with_capacity(line.len() * 2)
     push_line(mut out, line, tokens, hits)
     if left > 0 { out.push_str("<span class=\"cut\"> … $left bytes</span>") }
@@ -225,7 +235,9 @@ pub fn open_at(docs: Vec<Doc>, t: Target) -> Option<u64> {
 pub fn read_doc(move t: Target, rules: Rules) -> Doc needs { std.sys.Fs } fails { OpenError } {
     let Target { full, lang, rev, source, len } = move t
     let text = read_text(full, len)?
-    Doc.view(full, rev, move lang, rules.own, move text, source, MAX_FILE)
+    let d = Doc.view(full, rev, move lang, rules.own, move text, source, MAX_FILE)
+    d.rules = rules.marks.clone()
+    d
 }
 
 /// The text of a file of `len` bytes. A zero byte near the start means a binary file, and no more of it is read.

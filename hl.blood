@@ -11,6 +11,7 @@ pub enum Lx {
     Markup { m: MarkupState },
     Docker { d: DockerState },
     Recipes { r: RecipeState },
+    Log,
 }
 
 @derive(Copy, Eq)
@@ -35,13 +36,15 @@ pub struct DockerState { shell: syntax.Lexer, run: bool, open: bool, heredoc: u6
 @derive(Copy)
 pub struct RecipeState { code: syntax.Lexer, inside: u64, joined: bool, script: bool, head: bool, open: bool }
 
-pub struct Token { pub start: u64, pub end: u64, pub group: str }
+/// `rules` are classes from the user's rules, each with a space before it.
+pub struct Token { pub start: u64, pub end: u64, pub group: str, pub rules: str = "" }
 
 
 
 pub fn lx_start(lang: Lang) -> Lx {
     match lang.engine {
         .Plain => .Plain,
+        .Log => .Log,
         .Rich => if lang.id == "sql" { .Sql { lexer: syntax.start("sql"), data: false } } else { .Rich { lexer: syntax.start(lang.id) } },
         .Table => .Table { mode: .Normal },
         .Markup => .Markup { m: MarkupState { mode: .Normal, opening: .None, body: .None, script: syntax.start("typescript"), style: .Normal } },
@@ -76,6 +79,7 @@ pub fn lex(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut o
     out.clear()
     match lx {
         .Plain => (),
+        .Log => lex_log(g, line, mut out),
         .Rich { lexer } => {
             let l = lexer
             lex_rich(mut l, g, line, 0, line.len(), mut spans, mut out)
@@ -132,7 +136,7 @@ priv fn lex_rich(mut l: syntax.Lexer, g: Grammar, line: str, from: u64, to: u64,
 /// Moves `lx` over one line without producing tokens for the caller.
 pub fn lex_skip(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut scratch: Vec<Token>) {
     match lx {
-        .Plain => (),
+        .Plain | .Log => (),
         .Rich { lexer } => {
             let l = lexer
             spans.clear()

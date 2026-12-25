@@ -276,3 +276,29 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .own-row .hint { grid-column: 1 / -1; }
 .folder-dialog .pick-bar .hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pick-list > .pick-title, .pick-list > .pick-title:hover { color: var(--text-dim); background: none; cursor: default; font-size: inherit; }
+/* highlighting rules */
+.rule-list { display: grid; gap: 4px; }
+.rule-list:empty { display: none; }
+.rule-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 6px; }
+.rule-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: none; color: var(--accent-1); font: inherit; text-align: left; cursor: pointer; }
+.rule-dialog { width: min(860px, 96vw); }
+.rule-dialog[open] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.rule-dialog > :not(.dialog-head) { margin-inline: 16px; }
+.rule-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.rule-title, .rule-sample, .rule-text { flex: 1; min-width: 18ch; }
+.rule-sample, .rule-text, .rule-regex, .blocks { font-family: var(--font-mono); }
+.tone { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--text-mid); }
+.blocks { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 8px; color: var(--text); background: var(--bg-card); border: 1.5px solid var(--border); border-radius: var(--radius); font: inherit; cursor: pointer; }
+.chip.typed { border-radius: 999px; font-style: italic; }
+.chip.optional { border-style: dashed; }
+.chip.wrong { border-color: var(--bad); }
+.chip[aria-pressed="true"] { outline: 2px solid var(--accent-1); outline-offset: 1px; }
+.block-edit { display: grid; gap: 8px; padding: 10px 12px; background: var(--bg-card); border: 1px solid var(--border-faint); }
+.rule-dialog .rule-problem { margin-block: 0; color: var(--bad); }
+.rule-problem:empty { display: none; }
+.rule-dialog .rule-regex { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rule-rows { overflow-x: auto; background: var(--bg-card); border: 1px solid var(--border-faint); --row-h: 20px; }
+.rule-rows .row { min-width: max-content; padding-right: 12px; }
+.rule-end { justify-content: flex-end; padding-bottom: 16px; }
+.btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; transform: none; }

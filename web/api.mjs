@@ -18,4 +18,4 @@ export async function api(path, params = {}, options) {
   return body;
 }
 
-export const post = (path, body) => api(path, {}, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export const post = (path, body, params = {}) => api(path, params, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

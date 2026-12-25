@@ -30,6 +30,8 @@ export const foldersOpen = signal(false);
 export const lineOpen = signal(false);
 /** The list dialog on top of everything, see picker.mjs. */
 export const picker = signal(null);
+/** The rule in the editor, null when it is closed: { at, sample }, `at` its place in `prefs.highlights` or -1. See rules.mjs. */
+export const ruleOpen = signal(null);
 /** Rises once settings that change the server's answers are saved. */
 export const rulesSaved = signal(0);
 
@@ -119,7 +121,7 @@ export async function loadFolders() {
 /* ── settings ── */
 let saveTimer;
 let saving = Promise.resolve();
-const FOR_SERVER = ['languages', 'words', 'trusted'];
+const FOR_SERVER = ['languages', 'words', 'highlights', 'trusted'];
 
 export function changePrefs(patch) {
   prefs.value = { ...prefs.value, ...patch };

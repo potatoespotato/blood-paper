@@ -28,6 +28,8 @@ export const DEFAULTS = {
   languages: {},
   /** Words with a group of their own: language id or '*', then words separated by spaces, to a group. */
   words: {},
+  /** Highlighting rules made of blocks, in order: a later one wins. See docs/specs/highlighting.md. */
+  highlights: [],
   /** Sizes set by hand: full path, then `diagram:N`, `image` or `img:address`, to [width, height]; 0 is the usual one. */
   sizes: {},
   /** Folders whose HTML pages may run scripts and use the network, with everything below them. */
@@ -36,10 +38,14 @@ export const DEFAULTS = {
   sleepMinutes: 15,
 };
 
+/** Rules the editor can open: a file edited by hand may hold anything. A broken one keeps its place, by which the server names classes. */
+const usable = (rules) => (Array.isArray(rules) ? rules : [])
+  .map((rule) => (Array.isArray(rule?.blocks) && rule.blocks.every((b) => b && typeof b === 'object') ? rule : { on: false, blocks: [] }));
+
 /** Saved settings on top of the defaults. Code and headings used to be sized relative to the text. */
 export function readPrefs({ codeScale = 0.92, ...saved }) {
   const text = saved.fontSize ?? DEFAULTS.fontSize;
-  return { ...DEFAULTS, headingFontSize: Math.round(text * 1.6), monoFontSize: Math.round(text * codeScale), ...saved };
+  return { ...DEFAULTS, headingFontSize: Math.round(text * 1.6), monoFontSize: Math.round(text * codeScale), ...saved, highlights: usable(saved.highlights) };
 }
 
 /** The entries of `trusted` that cover the folder `dir`. */
@@ -79,6 +85,35 @@ export function syntaxCss(syntax = {}, forTheme = {}) {
     }
   }
   return rules.join('\n');
+}
+
+/** Colors of the theme a rule may name; they change with the theme, unlike `#rrggbb`. */
+export const TONES = ['bad', 'warn', 'ok', 'accent-1', 'accent-2', 'accent-3', 'text', 'text-mid', 'text-dim'];
+
+/** A color of a rule as CSS, or '' when it is neither a tone nor `#rrggbb`. A tone behind text is made pale. */
+export function toneCss(color, behind = false) {
+  if (COLOR.test(color ?? '')) return color;
+  if (!TONES.includes(color)) return '';
+  return behind ? `color-mix(in srgb, var(--${color}) 24%, transparent)` : `var(--${color})`;
+}
+
+/** The looks of highlighting rules. The server names classes by the place of a rule, counted here from `first`. */
+export function rulesCss(rules, first = 0) {
+  const css = [];
+  const add = (name, look) => {
+    const color = toneCss(look?.color);
+    const bg = toneCss(look?.bg, true);
+    const text = `${color && `color:${color};`}${look?.bold === true ? 'font-weight:700;' : ''}`;
+    if (text) css.push(`.${name}{${text}}`);
+    // The whole row, not only its text; a row gone to keeps its own background.
+    if (bg) css.push(`${name.endsWith('-line') ? `:where(.row):has(.${name})` : `.${name}`}{background:${bg}}`);
+  };
+  (Array.isArray(rules) ? rules : []).forEach((rule, i) => {
+    if (!Array.isArray(rule?.blocks)) return;
+    add(`r-${first + i}-line`, rule.line);
+    rule.blocks.forEach((block, k) => add(`r-${first + i}-${k}`, block));
+  });
+  return css.join('\n');
 }
 
 export function currentTheme(prefs) {
@@ -123,6 +158,6 @@ export function applyPrefs(prefs) {
   for (const { key, css } of Object.values(FONT_SIZES)) set(css, `${prefs[key]}px`);
   set('--line-height', String(prefs.lineHeight));
   for (const token of TOKENS) set(token, prefs.themeVars[theme]?.[token]);
-  sheet.replaceSync(syntaxCss(prefs.syntax, prefs.syntaxByTheme[theme]));
+  sheet.replaceSync(`${syntaxCss(prefs.syntax, prefs.syntaxByTheme[theme])}\n${rulesCss(prefs.highlights)}`);
   if (!document.adoptedStyleSheets.includes(sheet)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }

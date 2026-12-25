@@ -138,6 +138,8 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
         b.add(.Get, "/api/dirs", 17)?
         b.add(.Get, "/api/who", 18)?
         b.add(.Get, "/api/find", 19)?
+        b.add(.Post, "/api/blocks", 20)?
+        b.add(.Post, "/api/try", 21)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -183,6 +185,8 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             17 => list_dirs(typed_path(param(req, "p"), home)),
             18 => http.Response.bytes(200, std.bytes.of_str(WHO)).with_content_type("text/plain"),
             19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            20 => split_sample(req),
+            21 => st.with { mut s => try_rule(mut s, root, param(req, "p"), req, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")
@@ -276,6 +280,30 @@ priv fn save_prefs(req: http.Request, prefs: str) -> http.Response needs { std.s
     let body = req.body_bytes()
     try { let _ = std.json.decode_value_bytes(body, 16)? } catch { std.json.Bad { .. } => return refuse(422, "invalid JSON") }
     write_whole(prefs, body)
+}
+
+/// The JSON of a request, or `None` when it is something else. A foreign page cannot send this type without permission.
+priv fn json_body(req: http.Request) -> Option<std.json.Value> {
+    if !(req.header("Content-Type") ?? "").starts_with("application/json") { return .None }
+    try { .Some(std.json.decode_value_bytes(req.body_bytes(), 16)?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// The blocks of the line in the body, a JSON string.
+priv fn split_sample(req: http.Request) -> http.Response {
+    match json_body(req) {
+        .Some(.Str { value }) => http.Response.json(200, Sample { blocks: sample_blocks(shown(value)) }),
+        _ => refuse(422, "expected a JSON string"),
+    }
+}
+
+/// Tries the rule in the body on a file; without `p` the answer only has its pattern.
+priv fn try_rule(mut s: State, root: str, path: str, req: http.Request, rules: Rules) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
+    let body = json_body(req) ?? return refuse(422, "expected JSON")
+    let rule = mark_rule(body, TRIED) ?? return refuse(422, "expected a rule")
+    let marker = try { rule.marker()? } catch { BadRule { block, why } => return http.Response.json(200, untried("", why, block)) }
+    if path.len() == 0 { return http.Response.json(200, untried(rule.pattern(false, false), "", 0)) }
+    try { open_doc(mut s.docs, root, path, rules, as_source(req))? } catch { e => return why(e) }
+    http.Response.json(200, s.docs[s.docs.len() - 1].try_rule(rule, marker))
 }
 
 /// The file itself. Everything but images is plain text, and nothing in it may run.

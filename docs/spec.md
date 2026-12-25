@@ -10,7 +10,7 @@
 
 ## Состав
 
-- Сервер: Blood 0.0.22; пакеты `http`, `md`, `syntax`, `walk`.
+- Сервер: Blood 0.0.22; пакеты `http`, `md`, `regex`, `syntax`, `walk`.
 - Фронт: ES-модули без сборки. Preact, signals и htm лежат одним файлом `web/preact.mjs`, его пишет `scripts/vendor.sh`.
 - Из старого `paper-md` берутся только стили, темы и настройки оформления.
 
@@ -19,6 +19,7 @@
 | Область | Где описана |
 |---|---|
 | Код: страницы строк, подсветка, перенос | `specs/highlighting.md` |
+| Логи, правила подсветки из блоков | `specs/highlighting.md` |
 | Minified JSON и JavaScript | `specs/minified.md` |
 | Схемы Mermaid | `specs/diagrams.md` |
 | HTML-страницы | `specs/html.md` |
@@ -49,6 +50,9 @@
 | Время поиска | 2 с, затем частичный результат | `BUDGET_NS`, `search.blood` |
 | Совпадений в поиске | 500 | `MAX_HITS`, `search.blood` |
 | Файлов, читаемых поиском сразу | 4; файлы больше 4 MB — по одному | `READERS`, `LONG_FILE`, `search.blood` |
+| Правил подсветки; блоков в правиле | 100; 60 | `MAX_RULES`, `MAX_BLOCKS`, `highlights.blood` |
+| Поиск мест блоков на один ответ | 1 MB текста | `EFFORT`, `highlights.blood` |
+| Проба правила | 200 мс | `TRY_NS`, `highlights.blood` |
 | Последних папок | 30 | `MAX_FOLDERS`, `memory.blood` |
 | Размер схемы | `specs/diagrams.md` | `diagram.blood` |
 

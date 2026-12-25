@@ -100,6 +100,7 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
     let out = Wrapped { rows: [], nums: [], cont: false }
     if from >= to { return out }
     d.prepare()
+    d.effort = EFFORT
     let i = d.line_of(from)
     out.cont = d.tops[i] < from
     let lx = d.state_at(i)
@@ -121,6 +122,7 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
             lex(mut own, d.grammar[0], head, mut spans, mut tokens)
             lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
         }
+        d.apply_rules(head, mut tokens)
         let kept = size > COLORED
         if kept { while d.long[n].line < i { n += 1 } }
         let pad = if kept { d.long[n].pad } else { breaks(head, d.wrap, mut cuts) }
@@ -136,7 +138,7 @@ pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
             let own: Vec<Token> = []
             let j = t
             while j < tokens.len() && tokens[j].start < b {
-                own.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone() })
+                own.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone(), rules: tokens[j].rules.clone() })
                 j += 1
             }
             let html = std.bytes.Bytes.with_capacity((b - a) * 2)

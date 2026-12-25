@@ -1,0 +1,207 @@
+/// What the parts of a log line are. Both the colors of logs and the blocks a rule is made from follow from this.
+namespace paper
+
+@derive(Copy, Eq)
+pub enum PartKind { Date, Time, Level, Ip, Uuid, Hex, Number, Path, Quoted, Brackets, Key, Word }
+
+/// A byte range of a line. Text between parts is not listed.
+@derive(Copy)
+pub struct LinePart { pub start: u64, pub end: u64, pub kind: PartKind }
+
+const LEVELS_BAD: str = "FATAL CRITICAL CRIT ERROR ERR PANIC ALERT EMERG SEVERE"
+const LEVELS_WARN: str = "WARN WARNING WRN"
+const LEVELS_GOOD: str = "INFO INF NOTICE SUCCESS"
+const LEVELS_DIM: str = "DEBUG DBG TRACE TRC VERBOSE"
+const MONTHS: str = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+/// Longer brackets hold a message rather than a name.
+const MAX_BRACKETS: u64 = 40
+
+/// The color of a level, whatever its case; empty for other words.
+pub fn level_group(word: str) -> str {
+    let w = std.text.ascii_upper_str(word.clone())
+    if in_list(LEVELS_BAD, w) { return "deleted" }
+    if in_list(LEVELS_WARN, w) { return "variable.reference" }
+    if in_list(LEVELS_GOOD, w) { return "added" }
+    if in_list(LEVELS_DIM, w) { return "comment" }
+    ""
+}
+
+priv fn hex_digit(b: u8) -> bool { is_digit(b) || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F') }
+
+priv fn at_byte(line: str, i: u64) -> u8 { if i < line.len() { line.byte(i) } else { 0 } }
+
+/// Just past at most `most` digits from `i`.
+priv fn digits(line: str, i: u64, most: u64) -> u64 {
+    let end = i
+    while end < line.len() && end - i < most && is_digit(line.byte(end)) { end += 1 }
+    end
+}
+
+/// Whether exactly `n` digits stand at `i`.
+priv fn has_digits(line: str, i: u64, n: u64) -> bool { digits(line, i, n + 1) == i + n }
+
+/// Where the date at `i` ends, or `i`: `2026-12-25`, `2026/12/25` or `25/Dec/2026`.
+priv fn date_end(line: str, i: u64) -> u64 {
+    if has_digits(line, i, 4) {
+        let mark = at_byte(line, i + 4)
+        if (mark == '-' || mark == '/') && has_digits(line, i + 5, 2) && at_byte(line, i + 7) == mark && has_digits(line, i + 8, 2) { return i + 10 }
+    }
+    if has_digits(line, i, 2) && at_byte(line, i + 2) == '/' && at_byte(line, i + 6) == '/' && has_digits(line, i + 7, 4) {
+        for m in MONTHS.split(" ") { if stands(line, i + 3, m) { return i + 11 } }
+    }
+    i
+}
+
+/// Where the time at `i` ends, or `i`: `10:11:12`, with a fraction and a zone when they are there.
+priv fn time_end(line: str, i: u64) -> u64 {
+    if !(has_digits(line, i, 2) && at_byte(line, i + 2) == ':' && has_digits(line, i + 3, 2) && at_byte(line, i + 5) == ':' && has_digits(line, i + 6, 2)) { return i }
+    let end = i + 8
+    let mark = at_byte(line, end)
+    if (mark == '.' || mark == ',') && is_digit(at_byte(line, end + 1)) { end = digits(line, end + 1, 9) }
+    let zone = at_byte(line, end)
+    if zone == 'Z' && !is_word(at_byte(line, end + 1)) { return end + 1 }
+    if (zone == '+' || zone == '-') && has_digits(line, end + 1, 2) && at_byte(line, end + 3) == ':' && has_digits(line, end + 4, 2) { return end + 6 }
+    if (zone == '+' || zone == '-') && has_digits(line, end + 1, 4) { return end + 5 }
+    end
+}
+
+/// Where the IPv4 address at `i` ends, or `i`.
+priv fn ip_end(line: str, i: u64) -> u64 {
+    let at = i
+    for k in 0..4 {
+        let end = digits(line, at, 4)
+        if end == at || end - at > 3 { return i }
+        if k == 3 { return if is_word(at_byte(line, end)) || (at_byte(line, end) == '.' && is_digit(at_byte(line, end + 1))) { i } else { end } }
+        if at_byte(line, end) != '.' { return i }
+        at = end + 1
+    }
+    i
+}
+
+priv fn uuid_end(line: str, i: u64) -> u64 {
+    if i + 36 > line.len() { return i }
+    for k in 0..36 {
+        let b = line.byte(i + k)
+        if k == 8 || k == 13 || k == 18 || k == 23 { if b != '-' { return i } } else if !hex_digit(b) { return i }
+    }
+    if is_word(at_byte(line, i + 36)) { i } else { i + 36 }
+}
+
+/// Just past the run of a path or an address from `i`, without the punctuation of the sentence around it.
+priv fn path_end(line: str, i: u64) -> u64 {
+    let end = i
+    while end < line.len() && line.byte(end) > ' ' && !has("\"'<>()[]{},;|`", line.byte(end)) { end += 1 }
+    while end > i && has(".:", line.byte(end - 1)) { end -= 1 }
+    end
+}
+
+/// Whether `from..to` is a number in hexadecimal: `0x1f`, or eight characters and more with both digits and letters.
+priv fn is_hex(line: str, from: u64, to: u64) -> bool {
+    let start = if stands(line, from, "0x") { from + 2 } else { from }
+    let digit = false
+    let letter = false
+    for i in start..to {
+        let b = line.byte(i)
+        if !hex_digit(b) { return false }
+        if is_digit(b) { digit = true } else { letter = true }
+    }
+    if start > from { to > start } else { to - from >= 8 && digit && letter }
+}
+
+/// The parts of `line`, in order and apart from each other. Words are listed too: they may be the user's own.
+/// With `brackets`, a short `[name]` is one part.
+pub fn line_parts(line: str, brackets: bool) -> Vec<LinePart> {
+    let out: Vec<LinePart> = []
+    let n = line.len()
+    let i: u64 = 0
+    while i < n {
+        let b = line.byte(i)
+        let end = i
+        let kind = PartKind.Word
+        if b == '"' || (b == '\'' && (i == 0 || !is_word(line.byte(i - 1)))) {
+            let close = string_end(line, i)
+            // An apostrophe or a quote that nothing closes is only a character.
+            if close > i + 1 && line.byte(close - 1) == b { end = close; kind = .Quoted }
+        } else if b == '[' && brackets {
+            let close = line.find_from("]", i) ?? n
+            if close < n && close > i + 1 && close - i <= MAX_BRACKETS && !splits(line, i + 1, close) { end = close + 1; kind = .Brackets }
+        } else if b == '/' && (is_word(at_byte(line, i + 1)) || at_byte(line, i + 1) == '.') {
+            end = path_end(line, i)
+            kind = .Path
+        } else if is_word(b) {
+            let word = word_part(line, i)
+            end = word.0
+            kind = word.1
+        }
+        if end > i {
+            out.push(LinePart { start: i, end, kind })
+            i = end
+            // `2026-12-25T10:11:12`: the letter belongs to neither side.
+            if kind == .Date && at_byte(line, i) == 'T' && time_end(line, i + 1) > i + 1 { i += 1 }
+        } else {
+            i += 1
+        }
+    }
+    out
+}
+
+/// Whether what is inside brackets is better seen in parts: a date, a level.
+priv fn splits(line: str, from: u64, to: u64) -> bool {
+    date_end(line, from) > from || time_end(line, from) > from || level_group(line[from..to].trim()).len() > 0 || has("[\"'", line.byte(from))
+}
+
+priv fn word_part(line: str, i: u64) -> (u64, PartKind) {
+    if is_digit(line.byte(i)) {
+        let date = date_end(line, i)
+        if date > i { return (date, .Date) }
+        let time = time_end(line, i)
+        if time > i { return (time, .Time) }
+        let ip = ip_end(line, i)
+        if ip > i { return (ip, .Ip) }
+    }
+    if hex_digit(line.byte(i)) {
+        let uuid = uuid_end(line, i)
+        if uuid > i { return (uuid, .Uuid) }
+    }
+    let end = i
+    while end < line.len() && is_word(line.byte(end)) { end += 1 }
+    if stands(line, end, "://") { return (path_end(line, i), .Path) }
+    if is_digit(line.byte(i)) {
+        if is_hex(line, i, end) { return (end, .Hex) }
+        let whole = digits(line, i, line.len())
+        if at_byte(line, whole) == '.' && is_digit(at_byte(line, whole + 1)) { whole = digits(line, whole + 1, line.len()) }
+        let unit = whole
+        while unit < line.len() && is_word(line.byte(unit)) { unit += 1 }
+        // A short unit belongs to the number: `42ms`, `1.5GB`. Anything else is a name that begins with a digit.
+        if unit - whole <= 3 { return (if at_byte(line, unit) == '%' { unit + 1 } else { unit }, .Number) }
+        return (unit, .Word)
+    }
+    let word = line[i..end].clone()
+    let known = level_group(word).len() > 0
+    // In lower case these are also ordinary words, so the place has to tell.
+    let before = if i > 0 { line.byte(i - 1) } else { 0 }
+    let marked = before == '=' || (before == '[' && at_byte(line, end) == ']')
+    if known && (marked || std.text.ascii_upper_str(word.clone()) == word) { return (end, .Level) }
+    let key = end
+    while key < line.len() && (is_word(line.byte(key)) || (has("-.", line.byte(key)) && is_word(at_byte(line, key + 1)))) { key += 1 }
+    if at_byte(line, key) == '=' && at_byte(line, key + 1) != '=' { return (key, .Key) }
+    if is_hex(line, i, end) { return (end, .Hex) }
+    (end, .Word)
+}
+
+priv fn lex_log(g: Grammar, line: str, mut out: Vec<Token>) {
+    for p in line_parts(line, false) {
+        let group = match p.kind {
+            .Date | .Time => "comment",
+            .Level => level_group(line[p.start..p.end]),
+            .Ip | .Uuid | .Hex => "type",
+            .Number => "number",
+            .Path => "function",
+            .Quoted => "string",
+            .Key => "property",
+            .Brackets | .Word => "",
+        }
+        if g.own && (p.kind == .Word || p.kind == .Key || p.kind == .Level) { group = g.own_or(line[p.start..p.end], group) }
+        put(mut out, p.start, p.end, group)
+    }
+}
