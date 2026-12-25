@@ -1,0 +1,678 @@
+/// The index of a text: where its blocks, strings and comments are. One pass over the bytes finds them, many times
+/// faster than coloring, so colors far into a file or a line do not need all the text before them.
+/// The rules follow the lexers in `hl.blood` and the package `syntax`: a string they end with the line ends here too.
+namespace paper
+
+/// Shorter blocks are not worth their place in the index.
+pub const MIN_BLOCK: u64 = 256
+/// A mark, from which the pass can go on, is kept about every this many bytes.
+const MARK_STEP: u64 = 4096
+/// An index that would take more memory than this is given up.
+pub const MAX_INDEX: u64 = 16_777_216
+const NOWHERE: u32 = 4_294_967_295
+
+pub const BRACE: u8 = 0
+pub const BRACKET: u8 = 1
+pub const PAREN: u8 = 2
+pub const QUOTE: u8 = 3
+pub const COMMENT: u8 = 4
+/// The text of a JavaScript template between its code parts; as a block, the whole template.
+pub const TEMPLATE: u8 = 5
+pub const REGEX: u8 = 6
+/// A string with an end mark of its own: `"""`, `r#"`, or the raw quote of a table language.
+pub const RAW: u8 = 7
+/// A comment or string up to the end of the line.
+pub const LINE: u8 = 8
+pub const DEF: u8 = 9
+pub const CLASS: u8 = 10
+/// The rows of an SQL dump.
+pub const ROWS: u8 = 11
+/// An address without quotes in CSS, with the bracket that ends it.
+pub const URL: u8 = 12
+/// The end of a bracket.
+const CLOSE: u8 = 13
+pub const END: u8 = 14
+
+/// `up` is the block around this one, an index into `Index.blocks`, or `NOWHERE`. A block comes after the one around it.
+@derive(Copy)
+pub struct Region { pub start: u32, pub end: u32, pub up: u32, pub kind: u8 }
+
+/// A template whose `${` is open, and how many braces are open inside.
+@derive(Copy)
+pub struct Frame { pub start: u32, pub braces: u32 }
+
+/// A place between two tokens; or, when `end > at`, a long literal of kind `kind`.
+@derive(Copy)
+struct SyncPoint { at: u32, end: u32, closed: u32, frames: u32, depth: u32, kind: u8 }
+
+pub struct Index { pub blocks: Vec<Region>, marks: Vec<SyncPoint>, frames: Vec<Frame>, rules: LangScan }
+
+/// How strings of one quote end besides at the quote.
+@derive(Copy, Eq)
+enum Quote { Line, Joined, Many, Doubled }
+
+/// What the pass has to know about a language.
+pub struct LangScan {
+    /// What a byte may begin; 0 for most.
+    class: Vec<u8>,
+    lang: Lang,
+    web: bool,
+    python: bool,
+    sql: bool,
+    rust: bool,
+    quote: Quote,
+    /// Whether `"""` and `'''` are strings, and whether `r"` and `r#"` are.
+    triple: bool,
+    raw: bool,
+    nested: bool,
+}
+
+const C_OPEN: u8 = 1
+const C_CLOSE: u8 = 2
+const C_QUOTE: u8 = 3
+/// May begin a comment or a string of several characters.
+const C_WORD: u8 = 4
+const C_TEMPLATE: u8 = 5
+const C_LINE: u8 = 6
+/// Makes the next character an ordinary one, as in the CSS name `.left-\[2px\]`.
+const C_ESCAPE: u8 = 7
+
+const WEB: str = "javascript typescript jsx tsx"
+
+/// Whether no line of the language depends on the lines before it.
+pub fn by_line(lang: Lang) -> bool {
+    lang.id == "json" || (lang.engine == .Table && lang.block_open.len() == 0 && lang.raw_quote.len() == 0)
+}
+
+/// The rules for `lang`, or none when its text needs a full lexer.
+pub fn scan_of(lang: Lang) -> Option<LangScan> {
+    let web = in_list(WEB, lang.id)
+    if lang.engine != .Table && !web && !in_list("json python rust c swift blood sql", lang.id) { return .None }
+    let own = lang.clone()
+    let quote: Quote = if lang.urls { .Joined } else { .Line }
+    if lang.engine == .Rich {
+        own.quotes = match lang.id { "json" | "swift" => "\"", _ => "\"'" }
+        own.comment = match lang.id { "json" => "", "python" => "#", "sql" => "--", _ => "//" }
+        if web || in_list("rust c swift sql", lang.id) { own.block_open = "/*"; own.block_close = "*/" }
+        quote = match lang.id { "rust" => .Many, "sql" => .Doubled, "json" | "swift" | "blood" => .Line, _ => .Joined }
+    }
+    let class: Vec<u8> = []
+    for _ in 0..256 { class.push(0) }
+    // The brackets `{[(` and `}])`.
+    for b in [123u8, 91, 40] { class[b.to_u64()] = C_OPEN }
+    for b in [125u8, 93, 41] { class[b.to_u64()] = C_CLOSE }
+    for i in 0..own.quotes.len() { class[own.quotes.byte(i).to_u64()] = C_QUOTE }
+    for word in own.comment.split(" ") { if word.len() > 0 { class[word.byte(0).to_u64()] = C_WORD } }
+    for word in [own.block_open.clone(), own.raw_quote.clone(), own.line_string.clone()] { if word.len() > 0 { class[word.byte(0).to_u64()] = C_WORD } }
+    if web { let tick: u8 = '`'; class[tick.to_u64()] = C_TEMPLATE }
+    if lang.urls { let back: u8 = '\\'; class[back.to_u64()] = C_ESCAPE }
+    let python = lang.id == "python"
+    let sql = lang.id == "sql"
+    if python || sql { let feed: u8 = '\n'; class[feed.to_u64()] = C_LINE }
+    .Some(LangScan {
+        class, lang: move own, web, python, sql, rust: lang.id == "rust", quote,
+        triple: in_list("python blood swift", lang.id), raw: in_list("rust blood", lang.id), nested: in_list("rust swift sql", lang.id),
+    })
+}
+
+/// A bracket or Python block that is open; `block` is its place in `Index.blocks`.
+@derive(Copy)
+struct Open { at: u32, block: u32, indent: u32, kind: u8 }
+
+/// The pass itself, at byte `at`, which is between two tokens.
+/// `note..note_end` are the comments passed last, with nothing but blanks between them.
+struct Walk { at: u64, closed: u32, frames: Vec<Frame>, opens: Vec<Open>, bad: bool, fresh: bool, code_end: u64, note: u64, note_end: u64, wasted: u64 }
+
+/// What the pass has come over: a bracket, or the literal `from..to`.
+@derive(Copy)
+struct Passed { from: u64, to: u64, kind: u8 }
+
+priv fn at_word(s: [u8], at: u64, what: str) -> bool {
+    let n = what.len()
+    if n == 0 || at + n > s.len() { return false }
+    for i in 0..n { if s[at + i] != what.byte(i) { return false } }
+    true
+}
+
+priv fn line_end_from(s: [u8], at: u64) -> u64 { std.bytes.find_byte(s, at, s.len(), '\n') }
+
+/// Past the string whose text starts at `at`.
+priv fn quote_end(s: [u8], at: u64, q: u8, how: Quote, escapes: bool) -> u64 {
+    let n = s.len()
+    let i = at
+    while i < n {
+        let b = s[i]
+        if b == q { return i + 1 }
+        if b == '\n' {
+            if how == .Line || how == .Joined { return i }
+            if how == .Doubled && begins_statement(s, i + 1) { return i }
+        }
+        if b == '\\' && escapes {
+            let next: u8 = if i + 1 < n { s[i + 1] } else { 0 }
+            let over: u64 = if next == '\r' && i + 2 < n && s[i + 2] == '\n' { 2 } else { 1 }
+            if how == .Line && (next == '\n' || over == 2) { return i + over }
+            i += over
+        }
+        i += 1
+    }
+    n
+}
+
+/// Whether the line at `at` starts as the lexer for SQL expects of a statement after a string left open.
+priv fn begins_statement(s: [u8], at: u64) -> bool {
+    let i = at
+    while i < s.len() && i - at < 10 && s[i] >= 'A' && s[i] <= 'Z' { i += 1 }
+    if i == at || i >= s.len() || s[i] != ' ' { return false }
+    starts_statement(std.text.from_utf8_lossy(s[at..i + 1]))
+}
+
+/// Past the comment whose text starts at `at`, with `depth` of them open; `to` ends the look early.
+priv fn comment_end(s: [u8], at: u64, close: str, nested: bool, to: u64, mut depth: u64) -> u64 {
+    if !nested { return std.num.min(std.bytes.find(s, at, to, std.bytes.of_str(close)) + close.len(), s.len()) }
+    let i = at
+    while i + 1 < to {
+        if s[i] == '*' && s[i + 1] == '/' { depth -= 1; i += 2; if depth == 0 { return i } } else if s[i] == '/' && s[i + 1] == '*' { depth += 1; i += 2 } else { i += 1 }
+    }
+    s.len()
+}
+
+priv fn in_name(b: u8) -> bool { is_word(b) || b == '$' }
+
+/// The place just past the last byte before `at` that is not a blank.
+priv fn skip_back(s: [u8], at: u64) -> u64 {
+    let i = at
+    while i > 0 && s[i - 1] <= ' ' { i -= 1 }
+    i
+}
+
+/// Whether the word that ends at `end` is in `list`. The name of a member is not a word.
+priv fn word_ends(s: [u8], end: u64, list: str) -> bool {
+    let i = end
+    while i > 0 && end - i < 12 && in_name(s[i - 1]) { i -= 1 }
+    if i == end || s[i] >= 128 || (i > 0 && (s[i - 1] == '.' || in_name(s[i - 1]))) { return false }
+    in_list(list, std.text.from_utf8_lossy(s[i..end]))
+}
+
+/// Whether a `/` at `at` opens a regex. `closed` is where the bracket that closed last had opened.
+/// Comments before it, `note..note_end`, tell nothing.
+priv fn regex_here(s: [u8], at: u64, closed: u32, note: u64, note_end: u64) -> bool {
+    let p = skip_back(s, at)
+    if p == note_end { p = skip_back(s, note) }
+    if p == 0 { return true }
+    let b = s[p - 1]
+    if b == ')' { return closed != NOWHERE && word_ends(s, skip_back(s, closed.to_u64()), "if while for with") }
+    if b == '}' {
+        if closed == NOWHERE { return true }
+        let q = skip_back(s, closed.to_u64())
+        return q == 0 || s[q - 1] == ')' || s[q - 1] == ';' || s[q - 1] == '{' || s[q - 1] == '}'
+    }
+    if b == ']' || b == '"' || b == '\'' || b == '`' { return false }
+    if (b == '+' || b == '-') && p > 1 && s[p - 2] == b { return false }
+    if !in_name(b) { return true }
+    word_ends(s, p, "return typeof case in of delete void throw new instanceof else do await yield")
+}
+
+/// Past the character literal at `at` of a Rust text, or `at` for a lifetime.
+priv fn rust_char(s: [u8], at: u64) -> u64 {
+    let n = s.len()
+    if at + 2 >= n || s[at + 1] == '\n' { return at }
+    if s[at + 1] == '\\' {
+        for i in at + 3..std.num.min(at + 13, n) {
+            if s[i] == '\'' { return i + 1 }
+            if s[i] == '\n' { return at }
+        }
+        return at
+    }
+    let b = s[at + 1]
+    let end = at + 1 + if b < 128 { 1u64 } else if b < 224 { 2u64 } else if b < 240 { 3u64 } else { 4u64 }
+    if end < n && s[end] == '\'' { end + 1 } else { at }
+}
+
+/// The number of `#` in `r##"` that ends with the quote at `at`, when that is what stands there.
+priv fn raw_hashes(s: [u8], at: u64) -> Option<u64> {
+    let i = at
+    while i > 0 && s[i - 1] == '#' { i -= 1 }
+    if i == 0 || s[i - 1] != 'r' { return .None }
+    let p = i - 1
+    if p > 0 && (s[p - 1] == 'b' || s[p - 1] == 'c') { p -= 1 }
+    if p > 0 && is_word(s[p - 1]) { .None } else { .Some(at - i) }
+}
+
+priv fn raw_end(s: [u8], at: u64, hashes: u64) -> u64 {
+    let n = s.len()
+    let i = at
+    while i < n {
+        i = std.bytes.find_byte(s, i, n, '"')
+        if i >= n { return n }
+        let k: u64 = 0
+        while k < hashes && i + 1 + k < n && s[i + 1 + k] == '#' { k += 1 }
+        if k == hashes { return i + 1 + hashes }
+        i += 1 + k
+    }
+    n
+}
+
+priv fn triple_end(s: [u8], at: u64, q: u8) -> u64 {
+    let n = s.len()
+    let i = at
+    while i < n {
+        if s[i] == '\\' { i += 2; continue }
+        if s[i] == q && i + 2 < n && s[i + 1] == q && s[i + 2] == q { return i + 3 }
+        i += 1
+    }
+    n
+}
+
+/// Past the Python f-string whose quote is at `at`: since 3.12 the code in its braces may use the same quote. `at` when
+/// that is not such a string, or its braces do not close on the line; then it ends as any other string.
+pub fn f_string_end(s: [u8], at: u64) -> u64 {
+    let i = at
+    let marked = false
+    while i > 0 && at - i < 2 && has("rRfFtT", s[i - 1]) { i -= 1; if has("fFtT", s[i]) { marked = true } }
+    if !marked || (i > 0 && is_word(s[i - 1])) { return at }
+    f_text_end(s, at + 1, s[at], 0) ?? at
+}
+
+/// How deep strings in the braces of strings are followed.
+const MAX_F_DEPTH: u64 = 8
+/// In a longer one, a quote like its own ends it: a broken line must not be read again from every quote.
+const MAX_F_STRING: u64 = 2000
+
+/// Past the quote `q` that ends the text of an f-string from `from` on.
+priv fn f_text_end(s: [u8], from: u64, q: u8, depth: u64) -> Option<u64> {
+    let n = s.len()
+    let i = from
+    // The brackets open in the code of a brace, and the braces whose format is being read.
+    let code: u64 = 0
+    let formats: u64 = 0
+    while i < n && i - from < MAX_F_STRING && s[i] != '\n' {
+        let b = s[i]
+        if code == 0 {
+            if b == q && formats == 0 { return .Some(i + 1) }
+            if b == '\\' { i += 2; continue }
+            if b == '{' && formats == 0 && i + 1 < n && s[i + 1] == '{' { i += 2; continue }
+            if b == '{' { code = 1 } else if b == '}' && formats > 0 { formats -= 1 }
+            i += 1
+            continue
+        }
+        if b == '"' || b == '\'' {
+            if depth >= MAX_F_DEPTH { return .None }
+            let end = i
+            if has("fFtT", s[i - 1]) || (i > 1 && has("fFtT", s[i - 2]) && has("rR", s[i - 1])) { end = f_text_end(s, i + 1, b, depth + 1)? } else {
+                end = quote_end(s, i + 1, b, .Line, true)
+                if s[end - 1] != b { return .None }
+            }
+            i = end
+            continue
+        }
+        if b == '(' || b == '[' || b == '{' { code += 1 }
+        if b == ')' || b == ']' || b == '}' { code -= 1 }
+        // The format may have braces of its own.
+        if b == ':' && code == 1 { code = 0; formats += 1 }
+        i += 1
+    }
+    .None
+}
+
+/// The string or comment at `at`, if there is one: its end and kind.
+priv fn literal_at(w: LangScan, s: [u8], at: u64, class: u8, mut k: Walk) -> Option<(u64, u8)> {
+    let n = s.len()
+    let b = s[at]
+    if class == C_WORD {
+        if at_word(s, at, w.lang.block_open) {
+            let depth: u64 = 1
+            return .Some((comment_end(s, at + w.lang.block_open.len(), w.lang.block_close, w.nested, n, mut depth), COMMENT))
+        }
+        if comment_here(w.lang.comment, w.python, s, at) {
+            let end = line_end_from(s, at)
+            // The C lexer joins a line that ends in a backslash with the next one.
+            if w.lang.id == "c" { while end < n && end > at && s[end - 1] == '\\' { end = line_end_from(s, end + 1) } }
+            return .Some((end, LINE))
+        }
+        if at_word(s, at, w.lang.line_string) { return .Some((line_end_from(s, at), LINE)) }
+        if at_word(s, at, w.lang.raw_quote) {
+            let close = if w.lang.raw_close.len() > 0 { w.lang.raw_close.clone() } else { w.lang.raw_quote.clone() }
+            return .Some((std.num.min(std.bytes.find(s, at + w.lang.raw_quote.len(), n, std.bytes.of_str(close)) + close.len(), n), RAW))
+        }
+        if w.web && b == '/' && regex_here(s, at, k.closed, k.note, k.note_end) {
+            let end = regex_end(s, at)
+            if end > at { return .Some((end, REGEX)) }
+            k.wasted += line_end_from(s, at) - at
+        }
+        // The first byte of a raw quote may be a quote itself.
+        if !has(w.lang.quotes, b) { return .None }
+    }
+    if w.triple && at + 2 < n && s[at + 1] == b && s[at + 2] == b { return .Some((triple_end(s, at + 3, b), RAW)) }
+    if w.python { let end = f_string_end(s, at); if end > at { return .Some((end, QUOTE)) } }
+    if w.raw && b == '"' { if raw_hashes(s, at) is .Some(hashes) { return .Some((raw_end(s, at + 1, hashes), RAW)) } }
+    if w.rust && b == '\'' {
+        let end = rust_char(s, at)
+        return if end > at { .Some((end, QUOTE)) } else { .None }
+    }
+    if w.lang.engine == .Table && b == '\'' && at > 0 && is_word(s[at - 1]) { return .None }
+    .Some((quote_end(s, at + 1, b, w.quote, !w.sql && (w.lang.engine != .Table || b != '`')), QUOTE))
+}
+
+priv fn comment_here(list: str, anywhere: bool, s: [u8], at: u64) -> bool {
+    if s[at] == '#' && at > 0 && s[at - 1] > ' ' && !anywhere { return false }
+    let from: u64 = 0
+    while from < list.len() {
+        let end = list.find_from(" ", from) ?? list.len()
+        if at_word(s, at, list[from..end]) { return true }
+        from = end + 1
+    }
+    false
+}
+
+/// Whether the `(` at `at` begins an address without quotes, as in `url(//a.b/c)`.
+pub fn plain_url(s: [u8], at: u64) -> bool {
+    if at < 3 || (s[at - 3] != 'u' && s[at - 3] != 'U') || (s[at - 2] != 'r' && s[at - 2] != 'R') || (s[at - 1] != 'l' && s[at - 1] != 'L') { return false }
+    let i = at + 1
+    while i < s.len() && s[i] <= ' ' && s[i] != '\n' { i += 1 }
+    i < s.len() && s[i] != '"' && s[i] != '\'' && s[i] != '\n'
+}
+
+/// Past the address that begins with the `(` at `at`: before its `)`, or at the end of the line.
+pub fn url_end(s: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < s.len() && s[i] != ')' && s[i] != '\n' { i += if s[i] == '\\' && i + 1 < s.len() && s[i + 1] != '\n' { 2 } else { 1 } }
+    std.num.min(i, s.len())
+}
+
+/// Goes to the next bracket or literal and past it.
+priv fn Walk.step(mut k: Walk, w: LangScan, s: [u8]) -> Passed {
+    let n = s.len()
+    let i = k.at
+    loop {
+        if k.fresh && (w.python || w.sql) {
+            k.fresh = false
+            if w.sql {
+                let end = rows_from(s, i)
+                if end > i { k.at = end; k.fresh = true; return Passed { from: line_end_from(s, i), to: end, kind: ROWS } }
+            }
+        }
+        while i < n && w.class[s[i].to_u64()] == 0 { i += 1 }
+        if i >= n { k.at = n; return Passed { from: n, to: n, kind: END } }
+        let class = w.class[s[i].to_u64()]
+        if class == C_ESCAPE { i += if i + 1 < n && s[i + 1] != '\n' { 2 } else { 1 }; continue }
+        if class == C_LINE {
+            k.fresh = true
+            k.at = i + 1
+            return Passed { from: i, to: i + 1, kind: LINE }
+        }
+        if class == C_OPEN {
+            let b = s[i]
+            let kind = if b == '{' { BRACE } else if b == '[' { BRACKET } else { PAREN }
+            // `[[` and `[` both open something in Lua.
+            if b == '[' && w.lang.raw_quote.len() > 0 && at_word(s, i, w.lang.raw_quote) {
+                if literal_at(w, s, i, C_WORD, mut k) is .Some(l) { k.at = l.0; return Passed { from: i, to: l.0, kind: l.1 } }
+            }
+            if b == '(' && w.lang.urls && plain_url(s, i) {
+                let end = url_end(s, i)
+                k.at = if end < n && s[end] == ')' { end + 1 } else { end }
+                return Passed { from: i + 1, to: k.at, kind: URL }
+            }
+            if b == '{' && k.frames.len() > 0 { let top = k.frames.len() - 1; k.frames[top].braces += 1 }
+            k.at = i + 1
+            return Passed { from: i, to: i + 1, kind }
+        }
+        if class == C_CLOSE {
+            if s[i] == '}' && k.frames.len() > 0 {
+                let top = k.frames.len() - 1
+                if k.frames[top].braces == 0 {
+                    // The end of `${…}`: the template goes on.
+                    let (to, more) = template_end(s, i + 1)
+                    let start = k.frames[top].start
+                    k.frames.truncate(top)
+                    if more { k.frames.push(Frame { start, braces: 0 }) }
+                    k.at = std.num.min(to, n)
+                    return Passed { from: i, to: k.at, kind: TEMPLATE }
+                }
+                k.frames[top].braces -= 1
+            }
+            k.at = i + 1
+            return Passed { from: i, to: i + 1, kind: CLOSE }
+        }
+        if class == C_TEMPLATE {
+            let (to, more) = template_end(s, i + 1)
+            if more { k.frames.push(Frame { start: i.to_u32(), braces: 0 }) }
+            k.at = std.num.min(to, n)
+            return Passed { from: i, to: k.at, kind: TEMPLATE }
+        }
+        if literal_at(w, s, i, class, mut k) is .Some(l) {
+            k.at = std.num.min(l.0, n)
+            if w.web && (l.1 == COMMENT || l.1 == LINE) {
+                if skip_back(s, i) != k.note_end || k.note_end == 0 { k.note = i }
+                k.note_end = k.at
+            }
+            // `r##"` begins before its quote.
+            let from = if w.raw && l.1 == RAW { if raw_hashes(s, i) is .Some(hashes) { i - hashes - 1 } else { i } } else { i }
+            return Passed { from, to: k.at, kind: l.1 }
+        }
+        i += 1
+    }
+}
+
+/// Past the rows of a dump when the line at `at` is the `COPY` before them, or `at`.
+priv fn rows_from(s: [u8], at: u64) -> u64 {
+    if !at_word(s, at, "COPY ") { return at }
+    let end = line_end_from(s, at)
+    if end - at > 100_000 || !starts_rows(std.text.from_utf8_lossy(s[at..end])) { return at }
+    let i = end + 1
+    while i < s.len() {
+        let to = line_end_from(s, i)
+        if at_word(s, i, "\\.") && (to == i + 2 || (to == i + 3 && s[i + 2] == '\r')) { return std.num.min(to + 1, s.len()) }
+        i = to + 1
+    }
+    s.len()
+}
+
+/// The indent of the line at `at` and where its text begins, or none for a blank line or a comment.
+priv fn python_line(s: [u8], at: u64) -> Option<(u64, u64)> {
+    let w: u64 = 0
+    for i in at..s.len() {
+        let b = s[i]
+        if b == ' ' { w += 1 } else if b == '\t' { w = (w / 8 + 1) * 8 } else if b == '\x0c' { w = 0 } else {
+            return if b == '#' || b == '\n' || b == '\r' { .None } else { .Some((w, i)) }
+        }
+    }
+    .None
+}
+
+/// What the Python line whose text begins at `at` declares.
+priv fn python_block(s: [u8], at: u64) -> Option<u8> {
+    let i = at
+    if at_word(s, i, "async ") { i += 6; while i < s.len() && s[i] == ' ' { i += 1 } }
+    if at_word(s, i, "def ") || at_word(s, i, "def\t") { return .Some(DEF) }
+    if i == at && (at_word(s, i, "class ") || at_word(s, i, "class\t")) { .Some(CLASS) } else { .None }
+}
+
+/// The index of `text`, or none when it would be too large or, in a language where that matters, brackets do not match.
+/// Elsewhere such brackets only leave the index without blocks: strings and comments do not depend on them.
+/// Blocks shorter than `least` bytes are left out.
+pub fn index_of(text: str, move rules: LangScan, least: u64, limit: u64) -> Option<Index> {
+    let s: [u8] = text
+    let n = s.len()
+    if n >= NOWHERE.to_u64() { return .None }
+    let out = Index { blocks: [], marks: [], frames: [], rules: move rules }
+    let k = Walk { at: 0, closed: NOWHERE, frames: [], opens: [], bad: false, fresh: true, code_end: 0, note: 0, note_end: 0, wasted: 0 }
+    let next = MARK_STEP
+    let python = out.rules.python
+    let line_start = python
+    loop {
+        if k.at >= next && k.opens.len() * 16 + out.blocks.len() * 16 + out.marks.len() * 24 + out.frames.len() * 8 > limit { return .None }
+        // A text full of regexes without an end is not JavaScript, and each was looked for up to the end of its line.
+        if k.wasted > n * 2 + 1_000_000 { return .None }
+        if line_start {
+            line_start = false
+            if !k.opens.any({ o => o.kind <= PAREN }) { python_blocks(mut out, mut k, s, least) }
+        }
+        let was = k.closed
+        // After a comment the pass could not go on: it has to know what stands before.
+        if k.at >= next && (k.at != k.note_end || !out.rules.web) {
+            out.mark(k, k.at, k.at, was, 0)
+            next = k.at + MARK_STEP
+        }
+        let depth = k.frames.len()
+        let begun = if depth > 0 { k.frames[depth - 1].start } else { 0u32 }
+        let e = k.step(out.rules, s)
+        if e.kind == END { break }
+        if e.kind <= PAREN {
+            let up = out.around(k)
+            k.opens.push(Open { at: e.from.to_u32(), block: out.blocks.len().to_u32(), indent: 0, kind: e.kind })
+            out.blocks.push(Region { start: e.from.to_u32(), end: n.to_u32(), up, kind: e.kind })
+            if out.blocks.len() * 32 > limit { return .None }
+            continue
+        }
+        if e.kind == CLOSE {
+            let b = s[e.from]
+            let kind = if b == '}' { BRACE } else if b == ']' { BRACKET } else { PAREN }
+            let last = k.opens.len()
+            if last == 0 || k.opens[last - 1].kind != kind {
+                if out.rules.web { return .None }
+                k.bad = true
+                k.closed = NOWHERE
+                continue
+            }
+            let o = k.opens[last - 1]
+            k.opens.truncate(last - 1)
+            k.closed = o.at
+            out.close(o, e.to, least)
+            continue
+        }
+        if python && e.kind == LINE && s[e.from] == '\n' { line_start = true; continue }
+        if python && e.kind != LINE { k.code_end = e.to }
+        if e.to - e.from >= MARK_STEP { out.mark(k, e.from, e.to, was, e.kind); next = e.to }
+        if e.kind == TEMPLATE {
+            let now = k.frames.len()
+            if s[e.from] == '`' && now > depth {
+                let up = out.around(k)
+                k.opens.push(Open { at: e.from.to_u32(), block: out.blocks.len().to_u32(), indent: 0, kind: TEMPLATE })
+                out.blocks.push(Region { start: e.from.to_u32(), end: n.to_u32(), up, kind: TEMPLATE })
+                continue
+            }
+            if s[e.from] == '}' {
+                let last = k.opens.len()
+                if last == 0 || k.opens[last - 1].at != begun { return .None }
+                if now < depth { let o = k.opens[last - 1]; k.opens.truncate(last - 1); out.close(o, e.to, least) }
+                continue
+            }
+        }
+        if e.to - e.from >= least && !(e.kind == LINE && s[e.from] == '\n') {
+            let up = out.around(k)
+            out.blocks.push(Region { start: e.from.to_u32(), end: e.to.to_u32(), up, kind: e.kind })
+        }
+    }
+    if python { while k.opens.len() > 0 && k.opens[k.opens.len() - 1].kind >= DEF { let o = k.opens[k.opens.len() - 1]; k.opens.truncate(k.opens.len() - 1); out.close(o, python_end(s, k.code_end, n), least) } }
+    if k.opens.len() > 0 || k.bad {
+        if out.rules.web { return .None }
+        out.blocks.clear()
+    }
+    .Some(out)
+}
+
+/// Where the last line with code before `to` ends, with its line break; not before `at`.
+priv fn python_end(s: [u8], at: u64, to: u64) -> u64 {
+    let end = to
+    while end > at {
+        let from = end - 1
+        while from > at && s[from - 1] != '\n' { from -= 1 }
+        if from <= at || python_line(s[..std.num.min(end, s.len())], from) is .Some(_) { return end }
+        end = from
+    }
+    at
+}
+
+/// At the start of a Python line outside brackets: ends the blocks it is not in and opens its own.
+priv fn python_blocks(mut out: Index, mut k: Walk, s: [u8], least: u64) {
+    let .Some(line) = python_line(s, k.at) else { return }
+    let (indent, at) = line
+    let ended: Option<u64> = .None
+    while k.opens.len() > 0 && k.opens[k.opens.len() - 1].indent.to_u64() >= indent {
+        let o = k.opens[k.opens.len() - 1]
+        k.opens.truncate(k.opens.len() - 1)
+        let end = ended ?? python_end(s, std.num.max(k.code_end, o.at.to_u64()), k.at)
+        ended = .Some(end)
+        out.close(o, end, least)
+    }
+    let .Some(kind) = python_block(s, at) else { return }
+    let up = out.around(k)
+    k.opens.push(Open { at: at.to_u32(), block: out.blocks.len().to_u32(), indent: indent.to_u32(), kind })
+    out.blocks.push(Region { start: at.to_u32(), end: s.len().to_u32(), up, kind })
+}
+
+/// The block that `k` is in.
+priv fn Index.around(x: Index, k: Walk) -> u32 {
+    let n = k.opens.len()
+    if n > 0 { k.opens[n - 1].block } else { NOWHERE }
+}
+
+priv fn Index.close(mut x: Index, o: Open, end: u64, least: u64) {
+    let i = o.block.to_u64()
+    // Everything inside a small block is small too, so it is last in the list.
+    if end - o.at.to_u64() < least { x.blocks.truncate(i) } else { x.blocks[i].end = end.to_u32() }
+}
+
+/// Keeps the state before byte `at`. For the text of a template `k` is past it already: its own frame is left out.
+priv fn Index.mark(mut x: Index, k: Walk, at: u64, end: u64, closed: u32, kind: u8) {
+    let depth = k.frames.len()
+    let from = x.frames.len()
+    for f in k.frames { x.frames.push(f) }
+    x.marks.push(SyncPoint { at: at.to_u32(), end: end.to_u32(), closed, frames: from.to_u32(), depth: depth.to_u32(), kind })
+}
+
+/// What byte `at` is inside of: the literal `from..to` of kind `kind`, or code when `kind` is `END`. Then `from` is a
+/// place between two tokens at `at` or before it. `frames` are the templates whose code is around.
+pub struct Spot { pub from: u64, pub to: u64, pub kind: u8, pub frames: Vec<Frame> }
+
+pub fn Index.spot(x: Index, text: str, at: u64) -> Spot {
+    let s: [u8] = text
+    let k = Walk { at: 0, closed: NOWHERE, frames: [], opens: [], bad: false, fresh: true, code_end: 0, note: 0, note_end: 0, wasted: 0 }
+    let lo: u64 = 0
+    let hi = x.marks.len()
+    while lo < hi { let mid = (lo + hi) / 2; if x.marks[mid].at.to_u64() <= at { lo = mid + 1 } else { hi = mid } }
+    if lo > 0 {
+        let m = x.marks[lo - 1]
+        for i in 0..m.depth.to_u64() { k.frames.push(x.frames[m.frames.to_u64() + i]) }
+        k.closed = m.closed
+        k.at = m.end.to_u64()
+        k.fresh = k.at == 0 || s[k.at - 1] == '\n'
+        if at < k.at {
+            // The frames are those after the literal; `${` at its end is not open yet.
+            if m.kind == TEMPLATE && s[k.at - 1] == '{' && k.frames.len() > 0 { k.frames.truncate(k.frames.len() - 1) }
+            return Spot { from: m.at.to_u64(), to: k.at, kind: m.kind, frames: k.frames }
+        }
+    }
+    let from = k.at
+    loop {
+        let before = k.frames.len()
+        let e = k.step(x.rules, s)
+        if e.kind == END || e.from >= at {
+            // The step may have opened or closed a template; `at` is before it.
+            if e.kind == TEMPLATE && s[e.from] == '`' { k.frames.truncate(before) }
+            if e.kind == TEMPLATE && s[e.from] == '}' && k.frames.len() < before { k.frames.push(Frame { start: 0, braces: 0 }) }
+            if before > 0 && e.kind == BRACE { k.frames[before - 1].braces -= 1 }
+            if before > 0 && e.kind == CLOSE && s[e.from] == '}' { k.frames[before - 1].braces += 1 }
+            return Spot { from, to: from, kind: END, frames: k.frames }
+        }
+        if e.to > at && e.kind != CLOSE && e.kind > PAREN && !(e.kind == LINE && s[e.from] == '\n') {
+            if e.kind == TEMPLATE && s[e.to - 1] == '{' && k.frames.len() > 0 { k.frames.truncate(k.frames.len() - 1) }
+            return Spot { from: e.from, to: e.to, kind: e.kind, frames: k.frames }
+        }
+        if e.kind <= PAREN { k.opens.push(Open { at: e.from.to_u32(), block: 0, indent: 0, kind: e.kind }) }
+        if e.kind == CLOSE {
+            let last = k.opens.len()
+            k.closed = if last > 0 { k.opens[last - 1].at } else { NOWHERE }
+            if last > 0 { k.opens.truncate(last - 1) }
+        }
+        from = k.at
+    }
+}
+
+/// How deep the nested comment `from` is at `at`.
+pub fn nesting(text: str, from: u64, at: u64) -> u64 {
+    let s: [u8] = text
+    let depth: u64 = 1
+    let _ = comment_end(s, from + 2, "*/", true, at, mut depth)
+    std.num.max(depth, 1)
+}

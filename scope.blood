@@ -117,7 +117,7 @@ priv fn opener(mut d: Doc, i: u64) -> (u64, Lx) {
         let best: Option<(u64, Lx)> = .None
         for k in from..to + 1 {
             if !in_text(lx, d.grammar[0]) { best = .Some((k, lx)) }
-            if k < to { lex_skip(mut lx, d.grammar[0], d.shown_line(k), mut spans, mut scratch) }
+            if k < to { d.pass(k, mut lx, mut spans, mut scratch) }
         }
         if best is .Some(b) { return b }
         if from == 0 || i - from > MAX_CLIMB { return (i, here) }

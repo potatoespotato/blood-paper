@@ -15,7 +15,8 @@ pub enum Lx {
 }
 
 @derive(Copy, Eq)
-pub enum Mode { Normal, Comment, Tag, RawString }
+/// `Single` and `Double` are strings of CSS that a backslash carries over to the next line.
+pub enum Mode { Normal, Comment, Tag, RawString, Single, Double }
 
 /// What the text after a tag is, when it is not markup.
 @derive(Copy, Eq)
@@ -119,7 +120,7 @@ pub fn lex(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut o
 priv fn lex_rich(mut l: syntax.Lexer, g: Grammar, line: str, from: u64, to: u64, mut spans: Vec<syntax.Span>, mut out: Vec<Token>) {
     spans.clear()
     let part = line[from..to]
-    syntax.lex_line(mut l, part, mut spans)
+    lex_spans(mut l, g, part, mut spans)
     for s in spans {
         let group = tone_group(s.tone)
         // The shell lexer calls every bare word a variable; only `$name` is one.
@@ -133,14 +134,46 @@ priv fn lex_rich(mut l: syntax.Lexer, g: Grammar, line: str, from: u64, to: u64,
     }
 }
 
+/// How many times one line is lexed again for its f-strings.
+const MAX_AGAIN: u64 = 50
+
+/// `syntax.lex_line`, but with the f-strings of Python 3.12 whole. The package ends `f'{', '.join(a)}'` at its second
+/// quote, so it is given the line again with the text of such a string blotted out.
+priv fn lex_spans(mut l: syntax.Lexer, g: Grammar, line: str, mut spans: Vec<syntax.Span>) {
+    let start = l
+    spans.clear()
+    syntax.lex_line(mut l, line, mut spans)
+    if g.lang.id != "python" { return }
+    let bytes = std.bytes.of_str(line)
+    let clean = std.bytes.Bytes.new()
+    let k: u64 = 0
+    let again: u64 = 0
+    while k < spans.len() && again < MAX_AGAIN {
+        let span = spans[k]
+        k += 1
+        if !(span.tone is .StringLit) || span.start == 0 { continue }
+        let q = bytes[span.start]
+        if (q != '"' && q != '\'') || (span.end - span.start >= 3 && bytes[span.start + 1] == q && bytes[span.start + 2] == q) { continue }
+        let end = f_string_end(bytes, span.start)
+        if end <= span.end { continue }
+        if clean.len() == 0 { clean.push_str(line) }
+        let inner = clean.slice_mut(span.start + 1, end - 1)
+        for i in 0..inner.len() { inner[i] = 'x' }
+        again += 1
+        l = start
+        spans.clear()
+        syntax.lex_line(mut l, clean.to_str() ?? line.clone(), mut spans)
+        // The spans before this string stay as they were.
+    }
+}
+
 /// Moves `lx` over one line without producing tokens for the caller.
 pub fn lex_skip(mut lx: Lx, g: Grammar, line: str, mut spans: Vec<syntax.Span>, mut scratch: Vec<Token>) {
     match lx {
         .Plain | .Log => (),
         .Rich { lexer } => {
             let l = lexer
-            spans.clear()
-            syntax.lex_line(mut l, line, mut spans)
+            lex_spans(mut l, g, line, mut spans)
             lx = .Rich { lexer: l }
         },
         .Sql { .. } | .Table { .. } | .Markup { .. } | .Docker { .. } | .Recipes { .. } => lex(mut lx, g, line, mut spans, mut scratch),
@@ -193,6 +226,18 @@ priv fn string_end(line: str, at: u64) -> u64 {
         }
     }
     line.len()
+}
+
+/// Where a CSS string that is open at `at` ends on this line, and whether it goes on to the next one.
+priv fn css_string_end(line: str, at: u64, quote: u8) -> (u64, bool) {
+    let i = at
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' && i + 1 >= line.len() { return (line.len(), true) }
+        if b == quote { return (i + 1, false) }
+        i += if b == '\\' { 2 } else { 1 }
+    }
+    (line.len(), false)
 }
 
 /// Just past `closer` when the line holds it, going back to normal mode; the line's end otherwise.
@@ -249,6 +294,13 @@ priv fn lex_table(g: Grammar, line: str, mut mode: Mode, mut out: Vec<Token>) {
             i = end
             continue
         }
+        if mode == .Single || mode == .Double {
+            let (end, open) = css_string_end(line, i, if mode == .Single { '\'' } else { '"' })
+            put(mut out, i, end, "string")
+            if !open { mode = .Normal }
+            i = end
+            continue
+        }
         let b = line.byte(i)
         let next: u8 = if i + 1 < n { line.byte(i + 1) } else { 0 }
         if stands(line, i, lang.block_open) {
@@ -273,6 +325,7 @@ priv fn lex_table(g: Grammar, line: str, mut mode: Mode, mut out: Vec<Token>) {
         }
         if has(lang.quotes, b) && (b != '\'' || i == 0 || !is_word(line.byte(i - 1))) {
             let end = string_end(line, i)
+            if lang.urls && css_string_end(line, i + 1, b).1 { mode = if b == '"' { .Double } else { .Single } }
             if lang.placeholders { put_message(line, i, end, mut out) } else { put(mut out, i, end, if is_key(lang, line, end) { "property" } else { "string" }) }
             i = end
             continue
@@ -295,8 +348,14 @@ priv fn lex_table(g: Grammar, line: str, mut mode: Mode, mut out: Vec<Token>) {
             i = end
             continue
         }
+        if lang.urls && b == '\\' && next > ' ' && next < 128 { put(mut out, i, i + 2, "punctuation"); i += 2; continue }
         if b > ' ' && b < 128 { put(mut out, i, i + 1, "punctuation") }
         i += 1
+        if b == '(' && lang.urls && plain_url(line, i - 1) {
+            let end = url_end(line, i - 1)
+            put(mut out, i, end, "string")
+            i = end
+        }
     }
 }
 
@@ -538,7 +597,8 @@ priv fn lex_recipes(g: Grammar, line: str, mut s: RecipeState, mut spans: Vec<sy
         s.open = ends_open
         return
     }
-    if at == n { return }
+    // A blank line ends a command, even after a backslash.
+    if at == n { s.joined = false; return }
     if line.byte(0) == '\t' || (just && line.byte(0) == ' ') || s.joined {
         lex_recipe_line(g, just, line, at, mut s, mut spans, mut out)
         s.head = false

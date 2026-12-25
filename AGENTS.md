@@ -32,6 +32,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Живое обновление, смена сборки | `live.blood` | `docs/architecture.md` |
 | Новый язык | `langs.blood` | `docs/specs/highlighting.md` |
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
+| Цвет с середины файла, индекс блоков | `blocks.blood`, `anchors.blood`, `resume.blood` | `docs/specs/highlighting.md`, `docs/decisions/0010-block-index.md` |
 | Логи | `log.blood` | `docs/specs/highlighting.md` |
 | Правила подсветки, редактор блоков | `highlights.blood`, `web/rules.mjs` | `docs/specs/highlighting.md` |
 | Фильтр строк, метки, цвет по выделению | `filter.blood`, `marks.blood`, `highlights.blood`, `web/filter.mjs`, `web/marks.mjs`, `web/tints.mjs` | `docs/specs/filter.md` |

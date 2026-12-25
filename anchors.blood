@@ -1,0 +1,236 @@
+/// For languages whose state is too rich for the index of blocks: places where the lexer may start afresh. It gives the
+/// same colors from there as from the start of the text. Each finder follows its lexer: `lex_markup`, `lex_docker` and
+/// `lex_recipes` in `hl.blood`, and those for shell and diffs in the package `syntax`.
+namespace paper
+
+/// A place is kept about every this many bytes.
+const ANCHOR_STEP: u64 = 4096
+/// Shorter scripts and styles inside markup are read from their tag.
+const MIN_BODY: u64 = 16_384
+
+/// The text `from..to` of a script or a style, with an index of its own.
+pub struct Embedded { pub from: u64, pub to: u64, pub script: bool, pub index: Index }
+
+pub struct Anchors { pub at: Vec<u32>, pub embedded: Vec<Embedded> }
+
+/// The places for `text`, or none when `lang` has no finder.
+pub fn anchors_of(lang: Lang, text: str) -> Option<Anchors> {
+    let a = Anchors { at: [0], embedded: [] }
+    if text.len() >= 4_294_967_295 { return .None }
+    let s: [u8] = text
+    match lang.engine {
+        .Markup => markup_anchors(mut a, text),
+        .Docker => docker_anchors(mut a, s),
+        .Make | .Just => recipe_anchors(mut a, s, lang.engine == .Just),
+        _ => if lang.id == "shell" { shell_anchors(mut a, s) } else if lang.id == "diff" { diff_anchors(mut a, s) } else { return .None },
+    }
+    .Some(a)
+}
+
+/// The last place at `near` or before it.
+pub fn Anchors.before(a: Anchors, near: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = a.at.len()
+    while hi - lo > 1 { let mid = (lo + hi) / 2; if a.at[mid].to_u64() <= near { lo = mid } else { hi = mid } }
+    a.at[lo].to_u64()
+}
+
+/// The script or style around `near`.
+pub fn Anchors.around(a: Anchors, near: u64) -> Option<u64> {
+    let lo: u64 = 0
+    let hi = a.embedded.len()
+    while lo < hi { let mid = (lo + hi) / 2; if a.embedded[mid].from <= near { lo = mid + 1 } else { hi = mid } }
+    if lo > 0 && near < a.embedded[lo - 1].to { .Some(lo - 1) } else { .None }
+}
+
+priv fn Anchors.add(mut a: Anchors, at: u64) {
+    if at >= a.at[a.at.len() - 1].to_u64() + ANCHOR_STEP { a.at.push(at.to_u32()) }
+}
+
+/// Past the string that opens at `at` of a tag: at its quote or at the end of the line.
+priv fn tag_string_end(s: [u8], at: u64) -> u64 {
+    let i = at + 1
+    while i < s.len() && s[i] != '\n' {
+        if s[i] == '\\' && i + 1 < s.len() && s[i + 1] != '\n' { i += 2; continue }
+        i += 1
+        if s[i - 1] == s[at] { return i }
+    }
+    i
+}
+
+priv fn is_low(s: [u8], at: u64, word: str) -> bool {
+    if at + word.len() > s.len() { return false }
+    for i in 0..word.len() {
+        let b = s[at + i]
+        if (if b >= 'A' && b <= 'Z' { b + 32 } else { b }) != word.byte(i) { return false }
+    }
+    true
+}
+
+priv fn markup_anchors(mut a: Anchors, text: str) {
+    let s: [u8] = text
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        i = std.bytes.find_byte(s, i, n, '<')
+        if i >= n { return }
+        a.add(i)
+        if at_word(s, i, "<!--") {
+            i = std.num.min(std.bytes.find(s, i, n, std.bytes.of_str("-->")) + 3, n)
+            continue
+        }
+        let name = i + 1
+        while name < n && (s[name] == '/' || s[name] == '!' || s[name] == '?') { name += 1 }
+        let end = name
+        while end < n && (is_word(s[end]) || s[end] == '-' || s[end] == ':') { end += 1 }
+        if end == name { i += 1; continue }
+        let opens = name == i + 1
+        let script = opens && end - name == 6 && is_low(s, name, "script")
+        let style = opens && end - name == 5 && is_low(s, name, "style")
+        i = end
+        while i < n && s[i] != '>' { i = if s[i] == '"' || s[i] == '\'' { tag_string_end(s, i) } else { i + 1 } }
+        if i >= n { return }
+        i += 1
+        if !(script || style) || (s[i - 2] == '/' && i - 2 >= end) { continue }
+        let from = i
+        let close = if script { "</script" } else { "</style" }
+        while i < n && !is_low(s, i, close) { i = if i + 1 < n { std.bytes.find_byte(s, i + 1, n, '<') } else { n } }
+        if i - from < MIN_BODY { continue }
+        let inner = if script { lang_by_id("typescript") ?? no_lang() } else { css_lang() }
+        let .Some(rules) = scan_of(inner) else { continue }
+        if index_of(text[from..i], move rules, MIN_BLOCK, MAX_INDEX) is .Some(x) { a.embedded.push(Embedded { from, to: i, script, index: move x }) }
+    }
+}
+
+/// Where the text of the line that ends at `end` ends, without blanks.
+priv fn trim_end(s: [u8], from: u64, end: u64) -> u64 {
+    let i = end
+    while i > from && s[i - 1] <= ' ' { i -= 1 }
+    i
+}
+
+/// A line that begins an instruction: not one that goes on after a backslash, and not in a here-document.
+priv fn docker_anchors(mut a: Anchors, s: [u8]) {
+    let n = s.len()
+    let at: u64 = 0
+    let open = false
+    let heredoc: u64 = 0
+    while at < n {
+        let end = std.bytes.find_byte(s, at, n, '\n')
+        let from = at
+        while from < end && s[from] <= ' ' { from += 1 }
+        let to = trim_end(s, from, end)
+        if heredoc != 0 {
+            if to - from < 200 && packed(std.text.from_utf8_lossy(s[from..to])) == heredoc { heredoc = 0 }
+        } else if from < to && s[from] != '#' {
+            if !open { a.add(at) }
+            open = s[to - 1] == '\\'
+            if to - from < 100_000 && std.bytes.find(s, from, to, std.bytes.of_str("<<")) < to { heredoc = heredoc_of(std.text.from_utf8_lossy(s[at..to]), from - at) }
+        }
+        at = end + 1
+    }
+}
+
+/// A line outside recipes that does not go on from the one before.
+priv fn recipe_anchors(mut a: Anchors, s: [u8], just: bool) {
+    let n = s.len()
+    let at: u64 = 0
+    let open = false
+    while at < n {
+        let end = std.bytes.find_byte(s, at, n, '\n')
+        let to = trim_end(s, at, end)
+        if !open && to > at && s[at] != '\t' && !(just && s[at] == ' ') { a.add(at) }
+        open = to > at && s[to - 1] == '\\'
+        at = end + 1
+    }
+}
+
+/// The head of a hunk; no line inside one begins like it.
+priv fn diff_anchors(mut a: Anchors, s: [u8]) {
+    let n = s.len()
+    let at: u64 = 0
+    while at < n {
+        if s[at] == '@' && at_word(s, at, "@@ -") { a.add(at) }
+        at = std.bytes.find_byte(s, at, n, '\n') + 1
+    }
+}
+
+/// How deep brackets and strings of a shell text are followed. Deeper text gives no places.
+const MAX_SHELL_DEPTH: u64 = 200
+
+/// Lines outside every string, substitution, `case` and here-document.
+priv fn shell_anchors(mut a: Anchors, s: [u8]) {
+    let n = s.len()
+    // What is open: a closing `)` or `}`, `"`, or `a` for `((`.
+    let open: Vec<u8> = []
+    // Where the end words of the here-documents that begin after this line are.
+    let words: Vec<(u64, u64, bool)> = []
+    let i: u64 = 0
+    while i < n {
+        let b = s[i]
+        let top: u8 = if open.len() > 0 { open[open.len() - 1] } else { 0 }
+        if open.len() > MAX_SHELL_DEPTH { return }
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '\n' {
+            i += 1
+            for w in words {
+                while i < n {
+                    let from = i
+                    let end = std.bytes.find_byte(s, i, n, '\n')
+                    i = std.num.min(end + 1, n)
+                    if w.2 { while from < end && s[from] == '\t' { from += 1 } }
+                    if std.bytes.cmp(s[from..end], s[w.0..w.1]) == .Equal { break }
+                }
+            }
+            words.clear()
+            // A line after a backslash goes on; that one was passed above without coming here.
+            if open.len() == 0 && i < n { a.add(i) }
+            continue
+        }
+        if b == '"' {
+            if top == '"' { open.truncate(open.len() - 1) } else { open.push('"') }
+            i += 1
+            continue
+        }
+        if b == '$' && i + 1 < n {
+            if s[i + 1] == '(' {
+                open.push(')')
+                i += 2
+                if i < n && s[i] == '(' { open.push(')'); i += 1 }
+                continue
+            }
+            if s[i + 1] == '{' { open.push('}'); i += 2; continue }
+            if s[i + 1] == '\'' && top != '"' {
+                i += 2
+                while i < n && s[i] != '\'' { i += if s[i] == '\\' { 2 } else { 1 } }
+                i += 1
+                continue
+            }
+            i += 1
+            continue
+        }
+        if top == '"' { i += 1; continue }
+        if b == '\'' { i = std.num.min(std.bytes.find_byte(s, i + 1, n, '\'') + 1, n); continue }
+        if b == top && open.len() > 0 { open.truncate(open.len() - 1); i += 1; continue }
+        if b == '(' && top != '}' { open.push(')'); i += 1; continue }
+        if b == '#' && top != '}' && (i == 0 || s[i - 1] <= ' ' || has(";&|()", s[i - 1])) { i = std.bytes.find_byte(s, i, n, '\n'); continue }
+        if b == '<' && i + 1 < n && s[i + 1] == '<' {
+            i += 2
+            if i < n && s[i] == '<' { i += 1; continue }
+            let strip = i < n && s[i] == '-'
+            if strip { i += 1 }
+            while i < n && (s[i] == ' ' || s[i] == '\t') { i += 1 }
+            let quote: u8 = if i < n && (s[i] == '"' || s[i] == '\'') { s[i] } else { 0 }
+            if quote != 0 || (i < n && s[i] == '\\') { i += 1 }
+            let from = i
+            while i < n && s[i] != '\n' && (if quote != 0 { s[i] != quote } else { s[i] > ' ' && !has(";&|()<>", s[i]) }) { i += 1 }
+            if i > from { words.push((from, i, strip)) }
+            if quote != 0 && i < n && s[i] == quote { i += 1 }
+            continue
+        }
+        i += 1
+    }
+}

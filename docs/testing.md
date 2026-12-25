@@ -13,6 +13,7 @@ node --test web/route.test.mjs   # один файл фронта
 | Область | Тесты |
 |---|---|
 | Подсветка | `hl_tests.blood` |
+| Индекс блоков, цвет с середины файла | `blocks_tests.blood`, `search_tests.blood` |
 | Языки и имена файлов | `langs_tests.blood` |
 | Свои слова | `words_tests.blood` |
 | Части строки лога | `log_tests.blood` |

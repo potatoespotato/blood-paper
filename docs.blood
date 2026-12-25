@@ -8,6 +8,8 @@ pub const MAX_FILE: u64 = 268_435_456
 /// How much text one request may lex to reach its first line. Beyond that, see `Doc.after_jump`.
 const MAX_CATCH_UP: u64 = 33_554_432
 const OPEN_DOCS: u64 = 6
+/// Less text than this is lexed from the last checkpoint; past that the index of blocks is asked.
+const NEAR: u64 = 65_536
 /// How much of a file is looked at to tell text from binary.
 const HEAD: u64 = 8192
 
@@ -31,6 +33,13 @@ pub struct Doc {
     pub starts: Vec<u64>,
     pub width: u64,
     pub marks: Vec<Lx>,
+    /// The index of blocks once it was needed, and whether it was: a text may have none.
+    pub index: Vec<Index>,
+    /// Instead of an index for a language that has none: places where the lexer may start.
+    pub anchors: Vec<Anchors>,
+    pub indexed: bool,
+    /// Checkpoints found by the index, by their place in `marks`, which has no gaps.
+    pub far: Map<u64, Lx>,
     /// Rendered Markdown, in parts of whole blocks. Empty until asked for.
     pub parts: Vec<str>,
     /// The width lines are wrapped to, 0 for none, and the first row of each line plus the row count.
@@ -63,7 +72,7 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
     }
     if n == 0 { starts.push(1) }
     let first = lx_start(lang)
-    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [], rules: [], markers: [], tints: [], kept: Kept.none(), effort: EFFORT }
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], index: [], anchors: [], indexed: false, far: Map.new(), parts: [], wrap: 0, tops: [], long: [], rules: [], markers: [], tints: [], kept: Kept.none(), effort: EFFORT }
 }
 
 /// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.
@@ -106,20 +115,39 @@ pub fn Doc.prepare(mut d: Doc) {
 /// The lexer state at the start of line `i`, extending the checkpoints on the way.
 pub fn Doc.state_at(mut d: Doc, i: u64) -> Lx {
     // Lines of these have nothing to do with each other.
-    if d.lang.engine == .Plain || d.lang.engine == .Log { return lx_start(d.lang) }
+    if d.lang.engine == .Plain || d.lang.engine == .Log || by_line(d.lang) { return lx_start(d.lang) }
     d.prepare()
     let spans: Vec<syntax.Span> = []
     let scratch: Vec<Token> = []
     let known = std.num.min(i / STEP, d.marks.len() - 1)
     let line = known * STEP
+    if d.starts[i] - d.starts[line] > NEAR && d.has_index() {
+        line = i / STEP * STEP
+        let lx = d.far.get(i / STEP) ?? d.state_by_index(line)
+        let _ = d.far.put(i / STEP, lx)
+        while line < i { d.pass(line, mut lx, mut spans, mut scratch); line += 1 }
+        return lx
+    }
     if d.starts[i] - d.starts[line] > MAX_CATCH_UP { return d.after_jump(known, i) }
     let lx = d.marks[known]
     while line < i {
-        lex_skip(mut lx, d.grammar[0], d.shown_line(line), mut spans, mut scratch)
+        d.pass(line, mut lx, mut spans, mut scratch)
         line += 1
         if line % STEP == 0 && d.marks.len() == line / STEP { d.marks.push(lx) }
     }
     lx
+}
+
+/// Moves `lx` over line `i`.
+pub fn Doc.pass(mut d: Doc, i: u64, mut lx: Lx, mut spans: Vec<syntax.Span>, mut scratch: Vec<Token>) {
+    lex_skip(mut lx, d.grammar[0], d.shown_line(i), mut spans, mut scratch)
+    d.after_long(i, mut lx)
+}
+
+/// Sets `lx` right after line `i` when only its shown part was lexed. Without an index it stays as that part left it.
+pub fn Doc.after_long(mut d: Doc, i: u64, mut lx: Lx) {
+    if d.line_end(i) - d.starts[i] <= MAX_SHOWN || i + 1 >= d.lines() { return }
+    if by_line(d.lang) { lx = lx_start(d.lang) } else if d.has_index() { lx = d.state_by_index(i + 1) }
 }
 
 /// The state at line `i` when the text since checkpoint `known` is too long to read.
@@ -137,8 +165,7 @@ priv fn Doc.after_jump(d: Doc, known: u64, i: u64) -> Lx {
         // Neither a start nor an end of rows on the way: it is still as at the checkpoint.
         return if d.marks[known] is .Sql { data: true, .. } { d.marks[known] } else { lx_start(d.lang) }
     }
-    let by_line = d.lang.id == "json" || (d.lang.engine == .Table && d.lang.block_open.len() == 0 && d.lang.raw_quote.len() == 0)
-    if by_line { lx_start(d.lang) } else { .Plain }
+    if by_line(d.lang) { lx_start(d.lang) } else { .Plain }
 }
 
 /// The part of a line that is displayed.
@@ -170,6 +197,7 @@ pub fn Doc.row(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     let line = d.shown_line(i)
     let left = d.line_end(i) - d.starts[i] - line.len()
     lex(mut lx, d.grammar[0], line, mut spans, mut tokens)
+    if left > 0 { d.after_long(i, mut lx) }
     d.apply_rules(line, mut tokens)
     let out = std.bytes.Bytes.with_capacity(line.len() * 2)
     push_line(mut out, line, tokens, hits)
