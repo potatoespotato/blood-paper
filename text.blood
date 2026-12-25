@@ -84,7 +84,8 @@ pub fn push_line(mut out: std.bytes.Bytes, line: str, tokens: Vec<Token>, hits: 
         if t.start < at || t.end > bytes.len() { continue }
         push_marked(mut out, bytes, at, t.start, hits, mut h)
         out.push_str("<span class=\"")
-        push_classes(mut out, t.group)
+        if t.group.len() > 0 { push_classes(mut out, t.group) }
+        out.push_str(if t.group.len() > 0 { t.rules } else { t.rules.trim() })
         out.push_str("\">")
         push_marked(mut out, bytes, t.start, t.end, hits, mut h)
         out.push_str("</span>")

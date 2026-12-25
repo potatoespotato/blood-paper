@@ -15,6 +15,8 @@ node --test web/route.test.mjs   # один файл фронта
 | Подсветка | `hl_tests.blood` |
 | Языки и имена файлов | `langs_tests.blood` |
 | Свои слова | `words_tests.blood` |
+| Части строки лога | `log_tests.blood` |
+| Правила подсветки, блоки из образца | `highlights_tests.blood`, `web/rules.test.mjs` |
 | Перенос | `wrap_tests.blood` |
 | Поиск, путь вне папки, `Host` | `search_tests.blood` |
 | Объявления вокруг совпадения | `scope_tests.blood` |
@@ -27,7 +29,7 @@ node --test web/route.test.mjs   # один файл фронта
 | Графы, классы, состояния, ER, последовательности | `diagram_tests.blood` |
 | Остальные типы схем | `scene_tests.blood` |
 | Виртуальный скролл | `web/geometry.test.mjs` |
-| CSS подсветки, шрифты, размеры, доверие в браузере | `web/theme.test.mjs` |
+| CSS подсветки и правил, шрифты, размеры, доверие в браузере | `web/theme.test.mjs` |
 | Место вкладки, история, дерево файлов, выбор папки | `web/state.test.mjs` |
 | Клавиши движения, номер строки | `web/motions.test.mjs` |
 | Прокладка линий | `web/route.test.mjs` |

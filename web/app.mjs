@@ -5,9 +5,10 @@ import { Folders } from './folders.mjs';
 import { GoToLine } from './goto.mjs';
 import { motionReader } from './motions.mjs';
 import { Picker } from './picker.mjs';
+import { RuleEditor, ruleFromSelection } from './rules.mjs';
 import { SearchForm, focusSearch } from './search.mjs';
 import { Settings } from './settings.mjs';
-import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, settingsOpen, shown, status, toc } from './state.mjs';
+import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, ruleOpen, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
 import { Files, focusFilter } from './tree.mjs';
 import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
@@ -37,7 +38,8 @@ function Status() {
   const { info, coded } = shown.value;
   return html`
     <footer class="status">
-      ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>`}
+      ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>
+        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
     </footer>`;
@@ -49,6 +51,7 @@ const App = () => html`
   <${Status} />
   ${foldersOpen.value && html`<${Folders} />`}
   ${settingsOpen.value && html`<${Settings} />`}
+  ${ruleOpen.value && html`<${RuleEditor} ...${ruleOpen.value} />`}
   ${lineOpen.value && html`<${GoToLine} go=${goToLine} />`}
   ${picker.value && html`<${Picker} ...${picker.value} />`}`;
 

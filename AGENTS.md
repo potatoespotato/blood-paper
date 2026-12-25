@@ -32,6 +32,8 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Живое обновление, смена сборки | `live.blood` | `docs/architecture.md` |
 | Новый язык | `langs.blood` | `docs/specs/highlighting.md` |
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
+| Логи | `log.blood` | `docs/specs/highlighting.md` |
+| Правила подсветки, редактор блоков | `highlights.blood`, `web/rules.mjs` | `docs/specs/highlighting.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
 | Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
 | Объявления над фрагментом поиска | `scope.blood` | `docs/decisions/0006-scope-by-indent.md` |

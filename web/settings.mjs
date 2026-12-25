@@ -1,6 +1,7 @@
 import { html, signal, useRef, useSignal } from './preact.mjs';
 import { FontField } from './fonts.mjs';
 import { Dialog } from './picker.mjs';
+import { RuleList } from './rules.mjs';
 import { changePrefs, langs, prefs, settingsOpen } from './state.mjs';
 import { FONT_PRESETS, GROUPS, THEMES, TOKENS, currentTheme, validGroup } from './theme.mjs';
 
@@ -194,6 +195,8 @@ export function Settings() {
         <${Select} label="Тёмная" value=${now.themeDark} options=${themes} pick=${(themeDark) => changePrefs({ themeDark })} />
         <h2>Подсветка</h2>
         <${SyntaxColors} />
+        <h2>Правила подсветки</h2>
+        <${RuleList} />
         <h2>Цвета темы</h2>
         <${ThemeColors} />
         <${Trusted} />

@@ -14,6 +14,8 @@ pub enum Engine {
     Docker,
     Make,
     Just,
+    /// Each line on its own, by `line_parts`.
+    Log,
 }
 
 /// Lists in `str` fields are words separated by spaces.
@@ -135,6 +137,7 @@ pub fn languages() -> Vec<Lang> {
         css_lang(),
         Lang { id: "markup", engine: .Markup, exts: "html htm xml svg vue svelte" },
         Lang { id: "diff", engine: .Rich, exts: "diff patch" },
+        Lang { id: "log", engine: .Log, exts: "log" },
     ]
 }
 
@@ -197,15 +200,19 @@ pub fn pattern_of(path: str) -> str {
 }
 
 /// The user's own choices from the settings. `map` is the `languages` object, from a pattern to a language id
-/// or `text`; `own` comes from `words`, and `stamp` changes with it.
-pub struct Rules { pub map: std.json.Value, pub own: Vec<OwnWord>, pub stamp: u64 }
+/// or `text`; `own` comes from `words`, `marks` from `highlights`, and `stamp` changes with both.
+pub struct Rules { pub map: std.json.Value, pub own: Vec<OwnWord>, pub marks: Vec<MarkRule>, pub stamp: u64 }
 
 pub fn Rules.parse(prefs: str) -> Rules {
     // Without readable settings every color follows from the file itself.
     let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(prefs), 16)? } catch { std.json.Bad { .. } => .Null }
     let words = all.get("words") ?? std.json.Value.Null
     let own = own_words(words)
-    Rules { map: all.get("languages") ?? std.json.Value.Null, own, stamp: if own.len() == 0 { 0 } else { std.hash.fnv1a(std.bytes.of_str(std.json.encode(words))) } }
+    let highlights = all.get("highlights") ?? std.json.Value.Null
+    let marks = mark_rules(highlights)
+    let stamp: u64 = if own.len() == 0 { 0 } else { std.hash.fnv1a(std.bytes.of_str(std.json.encode(words))) }
+    if marks.len() > 0 { stamp = std.hash.fnv1a(std.bytes.of_str("$stamp ${std.json.encode(highlights)}")) }
+    Rules { map: all.get("languages") ?? std.json.Value.Null, own, marks, stamp }
 }
 
 pub fn Rules.lang(r: Rules, path: str) -> Lang {

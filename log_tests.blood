@@ -1,0 +1,32 @@
+namespace paper
+
+fn kinds(line: str) -> str {
+    let out = ""
+    for p in line_parts(line, true) {
+        if p.kind == .Word { continue }
+        let name = match p.kind { .Date => "date", .Time => "time", .Level => "level", .Ip => "ip", .Uuid => "uuid", .Hex => "hex", .Number => "number", .Path => "path", .Quoted => "quoted", .Brackets => "brackets", .Key => "key", .Word => "word" }
+        out.push("$name<${line[p.start..p.end]}> ")
+    }
+    out.trim().clone()
+}
+
+test "a log line is told apart" {
+    assert kinds("2026-12-25 10:11:12,345 ERROR [worker-3] api: user_id=42 ip=10.0.0.12:80 took 1.5ms") == "date<2026-12-25> time<10:11:12,345> level<ERROR> brackets<[worker-3]> key<user_id> number<42> key<ip> ip<10.0.0.12> number<80> number<1.5ms>"
+    assert kinds("2026-12-25T10:11:12.5+03:00 [INFO] GET /api/v1/items.") == "date<2026-12-25> time<10:11:12.5+03:00> level<INFO> path</api/v1/items>"
+    assert kinds("[25/Dec/2026:10:11:12 +0000] \"GET / HTTP/1.1\" 200") == "date<25/Dec/2026> time<10:11:12> number<0000> quoted<\"GET / HTTP/1.1\"> number<200>"
+    assert kinds("id 3f2b8c1e-1111-4222-8333-abcdefabcdef 0x1f deadbeef01 at https://a.b/c?d=1, 50%") == "uuid<3f2b8c1e-1111-4222-8333-abcdefabcdef> hex<0x1f> hex<deadbeef01> path<https://a.b/c?d=1> number<50%>"
+}
+
+test "ordinary words are not levels" {
+    assert kinds("an error, the info") == "" && kinds("level=error") == "key<level> level<error>" && kinds("[warn]") == "level<warn>"
+    assert kinds("don't, 'tis 1.2.3.4.5 a==b") == "number<1.2> number<3.4> number<5>"
+}
+
+test "logs are colored by line" {
+    let got = html("log", "2026-12-25 10:11:12 WARN \"a\nb\" x=1\nERROR <b>")
+    assert got.contains("t-comment\">2026-12-25</span>") && got.contains("t-variable t-variable-reference\">WARN</span> &quot;a\n")
+    assert got.contains("<span class=\"t-property\">x</span>=<span class=\"t-number\">1</span>")
+    assert got.contains("<span class=\"t-deleted\">ERROR</span> &lt;b&gt;")
+    assert html_with("log", "worker ERROR", [OwnWord { lang: "log", word: "worker", group: "type" }]).contains("t-type\">worker</span>")
+    assert lang_of("a/app.log").id == "log" && lang_of_fence("log").id == "log"
+}

@@ -116,6 +116,7 @@ priv fn row_pieces(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     let own = lx
     lex(mut own, d.grammar[0], head, mut spans, mut tokens)
     lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
+    d.apply_rules(head, mut tokens)
     let out = std.bytes.Bytes.new()
     let done: u64 = 0
     let h: u64 = 0
@@ -136,7 +137,7 @@ priv fn row_pieces(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
         let colors: Vec<Token> = []
         let j = t
         while j < tokens.len() && tokens[j].start < b {
-            colors.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone() })
+            colors.push(Token { start: std.num.max(tokens[j].start, a) - a, end: std.num.min(tokens[j].end, b) - a, group: tokens[j].group.clone(), rules: tokens[j].rules.clone() })
             j += 1
         }
         push_line(mut out, d.text[base + a..base + b].clone(), colors, inside)
@@ -258,6 +259,7 @@ priv fn search_on(mut found: Found, mut docs: Vec<Doc>, root: str, paths: Vec<st
             // Most files end here, before their language and lines are worked out.
             if as_is && at.len() == 0 { continue }
             let d = Doc.view(full, "", rules.lang(path), rules.own, move text, q.source, MAX_FILE)
+            d.rules = rules.marks.clone()
             if !as_is { at = matches(d.text, q, limit) }
             add_hits(mut found, mut d, path, q, at)
         } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
@@ -266,6 +268,7 @@ priv fn search_on(mut found: Found, mut docs: Vec<Doc>, root: str, paths: Vec<st
 
 priv fn add_hits(mut found: Found, mut d: Doc, path: str, q: Query, at: Vec<u64>) {
     if at.len() == 0 { return }
+    d.effort = EFFORT
     let hunks = hunks_of(mut d, at, q.needle.len())
     found.hits += at.len()
     if found.hits >= MAX_HITS { found.partial = true }

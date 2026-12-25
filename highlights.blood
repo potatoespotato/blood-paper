@@ -1,0 +1,310 @@
+/// The user's highlighting rules. A rule is a list of blocks; its regular expression is only ever made from them here.
+/// The server puts classes on what matches, and the browser gives these their looks from the same settings.
+namespace paper
+
+const MAX_RULES: u64 = 100
+const MAX_BLOCKS: u64 = 60
+/// Finding the place of each block costs many times more than telling whether a rule matches. This many bytes
+/// may be read that way for one answer; what is left after that keeps its ordinary colors.
+pub const EFFORT: u64 = 1_048_576
+
+/// `looks`: whether the block has a look of its own.
+pub struct Block { pub kind: str, pub text: str, pub optional: bool, pub looks: bool }
+
+/// `at` is the place of the rule in the settings, which its classes are named by. `line`: whether the whole line has a look.
+pub struct MarkRule { pub at: u64, pub lang: str, pub case_sensitive: bool, pub line: bool, pub blocks: Vec<Block> }
+
+/// A rule ready to search with. `gate` tells whether a line matches and is fast. `exact` finds the blocks;
+/// it is left out when the gate alone tells all. `groups` holds the capture group and the number of each block with a look.
+pub struct Marker { pub at: u64, pub line: bool, pub gate: regex.Matcher, pub exact: Vec<regex.Matcher>, pub groups: Vec<(u64, u64)>, pub whole: bool }
+
+/// Why a rule cannot be used. `block` is the block to blame, or their number when it is the rule as a whole.
+@derive(Eq)
+pub struct BadRule { pub block: u64, pub why: str }
+
+priv fn text_of(v: std.json.Value, key: str) -> str {
+    match v.get(key) ?? std.json.Value.Null { .Str { value } => value.clone(), _ => "" }
+}
+
+priv fn flag(v: std.json.Value, key: str, otherwise: bool) -> bool {
+    match v.get(key) ?? std.json.Value.Null { .Bool { value } => value, _ => otherwise }
+}
+
+priv fn has_look(v: std.json.Value) -> bool { text_of(v, "color").len() > 0 || text_of(v, "bg").len() > 0 || flag(v, "bold", false) }
+
+/// Reads one rule of `prefs.highlights`; `None` when it has another shape.
+pub fn mark_rule(v: std.json.Value, at: u64) -> Option<MarkRule> {
+    let blocks: Vec<Block> = []
+    match v.get("blocks") ?? std.json.Value.Null {
+        .List { items } => for i in 0..items.len() {
+            let b = items[i]
+            blocks.push(Block { kind: text_of(b, "kind"), text: text_of(b, "text"), optional: flag(b, "optional", false), looks: has_look(b) })
+        },
+        _ => return .None,
+    }
+    let line = has_look(v.get("line") ?? std.json.Value.Null)
+    let lang = text_of(v, "lang")
+    .Some(MarkRule { at, lang: if lang.len() > 0 { lang } else { "*" }, case_sensitive: flag(v, "case", true), line, blocks })
+}
+
+/// The rules that are switched on, in their order. Those of another shape are left out.
+pub fn mark_rules(v: std.json.Value) -> Vec<MarkRule> {
+    let out: Vec<MarkRule> = []
+    match v {
+        .List { items } => for i in 0..std.num.min(items.len(), MAX_RULES) {
+            if !flag(items[i], "on", true) { continue }
+            if mark_rule(items[i], i) is .Some(r) { out.push(r.clone()) }
+        },
+        _ => (),
+    }
+    out
+}
+
+/// `text` as a pattern that matches only itself.
+pub fn quoted_pattern(text: str) -> str {
+    let out = ""
+    for i in 0..text.len() {
+        if has("\\.+*?()|[]{}^$$#&-~", text.byte(i)) { out.push("\\") }
+        out.push(if text.is_char_boundary(i) { text[i..next_char(text, i)] } else { "" })
+    }
+    out
+}
+
+priv fn next_char(text: str, i: u64) -> u64 {
+    let end = i + 1
+    while end < text.len() && !text.is_char_boundary(end) { end += 1 }
+    end
+}
+
+/// The pattern of one block. With `loose`, "anything" takes as much as it can: whether there is a match stays the same.
+priv fn block_pattern(b: Block, loose: bool) -> Option<str> {
+    .Some(match b.kind {
+        "text" => quoted_pattern(b.text),
+        "words" => {
+            let all = ""
+            for w in b.text.split(" ") {
+                if w.len() == 0 { continue }
+                if all.len() > 0 { all.push("|") }
+                all.push(quoted_pattern(w))
+            }
+            "(?:$all)"
+        },
+        "number" => "[0-9]+(?:\\.[0-9]+)?",
+        "date" => "(?:[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}|[0-9]{2}/[A-Z][a-z]{2}/[0-9]{4})",
+        "time" => "[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?",
+        "ip" => "[0-9]{1,3}(?:\\.[0-9]{1,3}){3}",
+        "uuid" => "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "path" => "(?:[A-Za-z0-9_]+:/)?/[^\\s\"'<>()\\[\\]{},;|`]*",
+        "word" => "\\w+",
+        "quoted" => "(?:\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*')",
+        "brackets" => "\\[[^\\]]*\\]",
+        "any" => if loose { ".*" } else { ".*?" },
+        "regex" => "(?:${b.text})",
+        _ => return .None,
+    })
+}
+
+/// The regular expression of a rule. With `named`, blocks with a look are groups `b0`, `b1` and so on.
+pub fn MarkRule.pattern(r: MarkRule, loose: bool, named: bool) -> str {
+    let out = if r.case_sensitive { "" } else { "(?i)" }
+    for i in 0..r.blocks.len() {
+        let b = r.blocks[i]
+        let p = block_pattern(b, loose) ?? ""
+        if named && b.looks { p = "(?P<b$i>$p)" } else if b.optional { p = "(?:$p)" }
+        out.push(p)
+        if b.optional { out.push("?") }
+    }
+    out
+}
+
+priv fn compiled(pattern: str, block: u64) -> regex.Matcher fails { BadRule } {
+    try { regex.Matcher.compile(pattern, regex.CompileOptions {})? } catch { regex.Refused { why, .. } => fail BadRule { block, why: "$why" } }
+}
+
+/// Makes a rule ready, or tells which block is wrong.
+pub fn MarkRule.marker(r: MarkRule) -> Marker fails { BadRule } {
+    let n = r.blocks.len()
+    if n == 0 { fail BadRule { block: 0, why: "the rule has no blocks" } }
+    if n > MAX_BLOCKS { fail BadRule { block: n, why: "more than $MAX_BLOCKS blocks" } }
+    let certain = false
+    for i in 0..n {
+        let b = r.blocks[i]
+        if block_pattern(b, true) is .None { fail BadRule { block: i, why: "unknown kind of block" } }
+        if (b.kind == "text" || b.kind == "regex" || b.kind == "words") && (if b.kind == "text" { b.text.len() } else { b.text.trim().len() }) == 0 { fail BadRule { block: i, why: "the block is empty" } }
+        // Alone, so that a mistake is found in its own block and brackets cannot reach into the next one.
+        if b.kind == "regex" { let _ = compiled(b.text, i)? }
+        if !b.optional && b.kind != "any" { certain = true }
+    }
+    if !certain { fail BadRule { block: n, why: "the rule matches any line" } }
+    let gate = compiled(r.pattern(true, false), n)?
+    let looks: u64 = 0
+    for b in r.blocks { if b.looks { looks += 1 } }
+    // One block with a look: the match itself is its place.
+    let whole = n == 1 && looks == 1
+    let exact: Vec<regex.Matcher> = []
+    let groups: Vec<(u64, u64)> = []
+    if looks > 0 && !whole {
+        let m = compiled(r.pattern(false, true), n)?
+        for i in 0..n { if r.blocks[i].looks { if m.capture_index("b$i") is .Some(g) { groups.push((g, i)) } } }
+        exact.push(move m)
+    }
+    Marker { at: r.at, line: r.line, gate: move gate, exact: move exact, groups: move groups, whole }
+}
+
+/// The rules for a language, ready to use. Broken ones are left out; the editor tells what is wrong with them.
+pub fn markers_for(rules: Vec<MarkRule>, lang: str) -> Vec<Marker> {
+    let out: Vec<Marker> = []
+    for r in rules {
+        if r.lang != "*" && r.lang != lang { continue }
+        try { out.push(r.marker()?) } catch { BadRule { .. } => continue }
+    }
+    out
+}
+
+/// A byte range that a rule gives the class `name`.
+pub struct Paint { pub start: u64, pub end: u64, pub name: str }
+
+/// Adds the classes of `paints`, which are in order and apart, to `tokens`, cutting these where a paint begins or ends.
+pub fn laid_over(tokens: Vec<Token>, paints: Vec<Paint>) -> Vec<Token> {
+    let out: Vec<Token> = Vec.with_capacity(tokens.len() + paints.len() * 2)
+    let at: u64 = 0
+    let t: u64 = 0
+    for p in paints {
+        if p.start < at || p.end <= p.start { continue }
+        // What lies before the paint stays as it was.
+        while t < tokens.len() && tokens[t].start < p.start {
+            piece(mut out, tokens[t], at, p.start, "")
+            if tokens[t].end > p.start { break }
+            t += 1
+        }
+        at = p.start
+        while t < tokens.len() && tokens[t].start < p.end {
+            if tokens[t].start > at { out.push(Token { start: at, end: tokens[t].start, group: "", rules: " ${p.name}" }) }
+            piece(mut out, tokens[t], at, p.end, p.name)
+            at = std.num.max(at, std.num.min(tokens[t].end, p.end))
+            if tokens[t].end > p.end { break }
+            t += 1
+        }
+        if at < p.end { out.push(Token { start: at, end: p.end, group: "", rules: " ${p.name}" }) }
+        at = p.end
+    }
+    while t < tokens.len() { piece(mut out, tokens[t], at, tokens[t].end, ""); t += 1 }
+    out
+}
+
+/// The part of `t` inside `from..to`, with one more class when there is a `name`.
+priv fn piece(mut out: Vec<Token>, t: Token, from: u64, to: u64, name: str) {
+    let start = std.num.max(t.start, from)
+    let end = std.num.min(t.end, to)
+    if end <= start { return }
+    out.push(Token { start, end, group: t.group.clone(), rules: if name.len() > 0 { "${t.rules} $name" } else { t.rules.clone() } })
+}
+
+/// Marks what the rules find in the shown part of a line. `effort` is how much slow search is left.
+pub fn mark_line(markers: Vec<Marker>, text: str, mut tokens: Vec<Token>, mut effort: u64) {
+    for m in markers {
+        // Such a pattern of the user's own is as slow as finding the blocks.
+        if m.gate.uses_pike() {
+            if effort < text.len() { continue }
+            effort -= text.len()
+        }
+        if !regex.is_match(m.gate, text) { continue }
+        if m.line { tokens = laid_over(tokens, [Paint { start: 0, end: text.len(), name: "r-${m.at}-line" }]) }
+        let paints: Vec<Paint> = []
+        if m.whole {
+            let found = regex.find_all(m.gate, text)
+            for i in 0..found.len() { paints.push(Paint { start: found[i].lo, end: found[i].hi, name: "r-${m.at}-0" }) }
+        }
+        if m.exact.len() > 0 {
+            if effort < text.len() { continue }
+            effort -= text.len()
+            for c in m.exact[0].captures_all(text) {
+                for g in m.groups {
+                    if c.get(g.0) is .Some(s) { paints.push(Paint { start: s.lo, end: s.hi, name: "r-${m.at}-${g.1}" }) }
+                }
+            }
+        }
+        if paints.len() > 0 { tokens = laid_over(tokens, paints) }
+    }
+}
+
+/// `text` is line text from its start; only what an unwrapped line shows is searched, so both views look the same.
+pub fn Doc.apply_rules(mut d: Doc, text: str, mut tokens: Vec<Token>) {
+    if d.markers.len() == 0 || text.len() == 0 { return }
+    mark_line(d.markers, shown(text), mut tokens, mut d.effort)
+}
+
+/// A block as the editor gets it.
+@derive(std.Json)
+pub struct SampleBlock { pub kind: str, pub text: str }
+
+@derive(std.Json)
+pub struct Sample { pub blocks: Vec<SampleBlock> }
+
+/// Splits a line into blocks: what looks like a date, a number and so on gets that kind, the rest is plain text.
+/// A rule made of the blocks as they are matches the line. What is past the limit of blocks is left out.
+pub fn sample_blocks(line: str) -> Vec<SampleBlock> {
+    let out: Vec<SampleBlock> = []
+    // Where the plain text not yet given begins.
+    let from: u64 = 0
+    for p in line_parts(line, true) {
+        let kind = match p.kind {
+            .Date => "date",
+            .Time => "time",
+            .Level => "words",
+            .Ip => "ip",
+            .Uuid => "uuid",
+            .Hex => "word",
+            .Number => "number",
+            .Path => "path",
+            .Quoted => "quoted",
+            .Brackets => "brackets",
+            .Key | .Word => continue,
+        }
+        if out.len() + 3 > MAX_BLOCKS { return out }
+        if p.start > from { out.push(SampleBlock { kind: "text", text: line[from..p.start].clone() }) }
+        let end = p.end
+        // The unit of a number is text of its own.
+        if p.kind == .Number { while end > p.start && !is_digit(line.byte(end - 1)) { end -= 1 } }
+        out.push(SampleBlock { kind, text: line[p.start..end].clone() })
+        from = end
+    }
+    if from < line.len() { out.push(SampleBlock { kind: "text", text: line[from..line.len()].clone() }) }
+    out
+}
+
+/// The classes of a rule that is being tried are numbered past those of the saved ones.
+pub const TRIED: u64 = MAX_RULES
+const TRY_NS: u64 = 200_000_000
+const TRY_ROWS: u64 = 5
+
+/// What a rule does: its pattern, or what is wrong and in which block; how many lines match, and the first of them.
+/// `partial`: the file is longer than there was time for.
+@derive(std.Json)
+pub struct Tried { pub regex: str, pub error: str, pub block: u64, pub lines: u64, pub partial: bool, pub nums: Vec<u64>, pub rows: Vec<str> }
+
+pub fn untried(regex: str, error: str, block: u64) -> Tried {
+    Tried { regex: regex.clone(), error: error.clone(), block, lines: 0, partial: false, nums: [], rows: [] }
+}
+
+/// Looks for a rule in a document.
+pub fn Doc.try_rule(d: Doc, r: MarkRule, m: Marker) -> Tried needs { std.sys.Clock } {
+    let out = untried(r.pattern(false, false), "", 0)
+    let deadline = std.sys.Clock.now() + TRY_NS
+    let one: Vec<Marker> = [m.clone()]
+    for i in 0..d.lines() {
+        if i % 64 == 63 && std.sys.Clock.now() > deadline { out.partial = true; break }
+        let text = d.shown_line(i)
+        if !regex.is_match(one[0].gate, text) { continue }
+        out.lines += 1
+        if out.rows.len() == TRY_ROWS { continue }
+        let tokens: Vec<Token> = []
+        let effort = EFFORT
+        mark_line(one, text, mut tokens, mut effort)
+        let html = std.bytes.Bytes.with_capacity(text.len() * 2)
+        push_line(mut html, text, tokens, [])
+        out.rows.push(html.to_str() ?? "")
+        out.nums.push(i + 1)
+    }
+    out
+}

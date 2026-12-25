@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findLangs } from './langs.mjs';
-import { readPrefs, validGroup, fontStack, syntaxCss, trustedBy } from './theme.mjs';
+import { readPrefs, validGroup, fontStack, rulesCss, syntaxCss, trustedBy } from './theme.mjs';
 
 const order = (css, ...parts) => parts.map((p) => css.indexOf(p)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
 
@@ -50,4 +50,20 @@ test('sizes relative to the text become pixels, once', () => {
   assert.deepEqual(readPrefs({ ...old, fontSize: 10, codeScale: 0.5 }).monoFontSize, 18);
   const fresh = readPrefs({});
   assert.deepEqual([fresh.headingFontSize, fresh.monoFontSize], [21, 12]);
+});
+
+test('rules become CSS by their place, a later one after an earlier one', () => {
+  const css = rulesCss([{ line: { bg: 'warn' }, blocks: [{ kind: 'any' }, { kind: 'number', color: 'bad', bold: true }] }, { blocks: [{ bg: '#112233' }] }]);
+  assert.equal(css, ':where(.row):has(.r-0-line){background:color-mix(in srgb, var(--warn) 24%, transparent)}\n.r-0-1{color:var(--bad);font-weight:700;}\n.r-1-0{background:#112233}');
+  assert.equal(rulesCss([{ blocks: [{ color: 'ok' }] }], 100), '.r-100-0{color:var(--ok);}');
+});
+
+test('broken rules give no CSS and keep the places of the others', () => {
+  assert.equal(rulesCss([null, { blocks: 1 }, { blocks: [{ color: 'red;} body{display:none' }, { color: 'ok' }] }]), '.r-2-1{color:var(--ok);}');
+  assert.equal(rulesCss(undefined), '');
+});
+
+test('rules of another shape do not reach the editor and leave their places empty', () => {
+  assert.deepEqual(readPrefs({ highlights: [1, null, { blocks: [null] }, { blocks: [{ kind: 'any' }] }] }).highlights, [{ on: false, blocks: [] }, { on: false, blocks: [] }, { on: false, blocks: [] }, { blocks: [{ kind: 'any' }] }]);
+  assert.deepEqual([readPrefs({}).highlights, readPrefs({ highlights: 'x' }).highlights], [[], []]);
 });
