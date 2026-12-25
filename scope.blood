@@ -1,5 +1,5 @@
-/// Finds the declarations around a line by indentation, for the excerpts of a search.
-/// Nothing is kept: the answer is worked out for the few lines a search shows.
+/// Finds the declarations around a line, for the excerpts of a search: by the index of blocks, or by indentation where
+/// there are no blocks. Nothing is kept: the answer is worked out for the few lines a search shows.
 namespace paper
 
 /// How far above a line its declarations are looked for.
@@ -8,6 +8,18 @@ const MAX_CLIMB: u64 = 10_000
 const MAX_INDENT: u64 = 400
 const SCOPED_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig lua c swift blood shell"
 /// These come before the word that tells what is declared.
+/// What is around a line in these is told by blocks. CSS and JSON have selectors and keys instead of declarations.
+const BLOCK_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig c swift blood css json"
+/// In these a method has no word of its own.
+const TYPED_LANGS: str = "java csharp c"
+/// They stand before brackets and a block too, but declare nothing.
+const CONTROL: str = "if else for foreach while do switch catch with return new throw case synchronized try using lock fixed await yield typeof delete sizeof when default finally"
+/// The same for JavaScript, where they are fine names for a method of a class.
+const WEB_CONTROL: str = "if for while switch with catch"
+/// These come before the name of a method or a field.
+const WEB_MODIFIERS: str = "export default const let var static async get set public private protected readonly abstract override declare accessor"
+/// A line that begins with one of these goes on from the line before.
+const GOES_ON: str = "extends implements where with throws permits"
 const MODIFIERS: str = "pub priv public private protected internal export default async static abstract final sealed open override inline unsafe extern const declare partial data suspend local indirect fileprivate"
 const SCOPE_WORDS: str = "fn func fun function def class struct enum union interface trait impl extension protocol"
 /// Ordinary names in some languages, so a name or a text must follow.
@@ -19,8 +31,12 @@ const TOP_WORDS: str = "const let var val type"
 @derive(std.Json)
 pub struct ScopeLine { pub line: u64, pub html: str }
 
-/// A line that line `Around.from` is inside of, by its indent; `head` when it declares something. `html` is made when shown.
-struct Outer { line: u64, depth: u64, head: bool, html: str }
+/// A line that line `Around.from` is inside of; `head` when it declares something. `html` is made when shown.
+/// `depth` is its indent, or where its block begins; `holds` tells what a block is.
+struct Outer { line: u64, depth: u64, head: bool, html: str, holds: Holds = .Other }
+
+@derive(Copy, Eq)
+enum Holds { Other, Members, Code }
 
 /// What the match before was in, so that the next one in the same file climbs only down to it. `levels` go from the
 /// outermost in and hold for the lines above `from`, seen from an indent of `bound`.
@@ -29,21 +45,21 @@ pub struct Around { from: u64 = 0, bound: u64 = 0, levels: Vec<Outer> = [] }
 /// The lines that declare what line `line` is in, the outermost first.
 pub fn scope_of(mut d: Doc, line: u64) -> Vec<u64> {
     let around = Around {}
-    around.move_to(mut d, line)
+    around.move_to(mut d, line, [])
     let out: Vec<u64> = []
-    for l in around.levels { if l.head { out.push(l.line) } }
+    for l in around.levels { if l.head && l.line < line && (out.len() == 0 || out[out.len() - 1] < l.line) { out.push(l.line) } }
     out
 }
 
 /// The scope of line `line` as HTML, without what the excerpt from line `from` on shows itself.
-/// `around` is that of the match before in the same document.
-pub fn scope_lines(mut d: Doc, line: u64, from: u64, mut around: Around) -> Vec<ScopeLine> {
-    around.move_to(mut d, line)
+/// `around` is that of the match before in the same document. `near` may hold an index of the text up to this line.
+pub fn scope_lines(mut d: Doc, line: u64, from: u64, mut around: Around, near: Vec<Index>) -> Vec<ScopeLine> {
+    around.move_to(mut d, line, near)
     let out: Vec<ScopeLine> = []
     for k in 0..around.levels.len() {
         let i = around.levels[k].line
+        if !around.levels[k].head || (out.len() > 0 && out[out.len() - 1].line >= i) { continue }
         if i >= from { break }
-        if !around.levels[k].head { continue }
         if around.levels[k].html.len() == 0 {
             let lx = d.state_at(i)
             around.levels[k].html = d.row(i, mut lx, [])
@@ -53,8 +69,246 @@ pub fn scope_lines(mut d: Doc, line: u64, from: u64, mut around: Around) -> Vec<
     out
 }
 
+priv fn Around.move_to(mut a: Around, mut d: Doc, line: u64, near: Vec<Index>) {
+    if has_blocks(d.lang) && line < d.lines() {
+        if near.len() > 0 { if near[0].whole { a.by_blocks(d, near[0], line); return } } else if d.has_index() && d.index[0].whole { a.by_blocks(d, d.index[0], line); return }
+    }
+    a.climb(mut d, line)
+}
+
+/// Whether blocks tell what is around a line.
+pub fn has_blocks(lang: Lang) -> bool { in_list(BLOCK_LANGS, lang.id) }
+
+/// Reads the heads of the blocks around line `line`, but for those known from the line before.
+priv fn Around.by_blocks(mut a: Around, d: Doc, x: Index, line: u64) {
+    let at = d.starts[line]
+    while at < d.line_end(line) && d.text.byte(at) <= ' ' { at += 1 }
+    let blocks = x.outer(d.text, at)
+    let known: u64 = 0
+    while known < a.levels.len() && known < blocks.len() && a.levels[known].depth == blocks[known].start.to_u64() { known += 1 }
+    a.levels.truncate(known)
+    for k in known..blocks.len() {
+        let b = blocks[k]
+        let p = b.start.to_u64()
+        let found: Option<(u64, Holds)> = .None
+        if b.kind == DEF || b.kind == CLASS { found = .Some((p, .Members)) } else {
+            let from: u64 = if k > 0 { blocks[k - 1].start.to_u64() + 1 } else { 0 }
+            let lines = x.head(d.text, from, p)
+            found = head_of(d.lang.id, lines, b.kind, k == 0, k > 0 && a.levels[k - 1].holds == .Code, k > 0 && a.levels[k - 1].head && a.levels[k - 1].holds == .Members)
+            // A class without a name inside a function has methods too.
+            if found is .None && lines[lines.len() - 1].text.contains("new ") { a.levels.push(Outer { line, depth: p, head: false, html: "", holds: .Members }); continue }
+        }
+        // What is unknown is as the block around it.
+        let .Some(f) = found else {
+            let holds: Holds = if k > 0 { a.levels[k - 1].holds } else { .Other }
+            a.levels.push(Outer { line, depth: p, head: false, html: "", holds })
+            continue
+        }
+        let i = line_of(d, f.0)
+        a.levels.push(Outer { line: i, depth: p, head: f.0 - d.starts[i] < MAX_SHOWN, html: "", holds: f.1 })
+    }
+}
+
+/// Where the declaration in the text before a bracket of `kind` begins, if there is one, and what its block holds.
+/// `top` is for a bracket outside all others, `code` for one inside a function, `member` for one right in a class.
+priv fn head_of(id: str, lines: Vec<HeadLine>, kind: u8, top: bool, code: bool, member: bool) -> Option<(u64, Holds)> {
+    if id == "css" {
+        if kind == BRACE { for l in lines { if l.text.len() > 0 { return .Some((l.at, .Members)) } } }
+        return .None
+    }
+    if id == "json" {
+        let k = lines.len()
+        while k > 0 && lines[k - 1].text.trim().len() == 0 { k -= 1 }
+        if k == 0 || !lines[k - 1].text.trim().ends_with(":") { return .None }
+        while k > 0 { if lines[k - 1].text.contains("\"\"") { return .Some((lines[k - 1].at, .Members)) }; k -= 1 }
+        return .None
+    }
+    let web = in_list("javascript typescript jsx tsx", id)
+    let rest = ""
+    let k = lines.len()
+    while k > 0 {
+        k -= 1
+        let text = lines[k].text.trim().clone()
+        if text.len() == 0 { continue }
+        let above = k
+        while above > 0 && lines[above - 1].text.trim().len() == 0 { above -= 1 }
+        let goes_on = follows(text) || (above > 0 && leads(lines[above - 1].text.trim()))
+        // Elsewhere the names after a comma would look like methods.
+        if !goes_on || web {
+            // The rest of the head is on the lines after it.
+            if web { rest = "$text $rest" }
+            if head_kind(id, text, kind, top && !goes_on, code) is .Some(holds) { return .Some((lines[k].at, holds)) }
+            if web && kind == BRACE { if web_member(rest.trim(), member) is .Some(holds) { return .Some((lines[k].at, holds)) } }
+        }
+        if !goes_on { return .None }
+    }
+    .None
+}
+
+/// Whether a line of a head goes on from the line above it.
+priv fn follows(text: str) -> bool {
+    let end: u64 = 0
+    while end < text.len() && is_letter(text.byte(end)) { end += 1 }
+    if end == 0 { return has(":,=>&|?+-.", text.byte(0)) }
+    in_list(GOES_ON, text[0..end])
+}
+
+/// Whether the line after `text` goes on from it.
+priv fn leads(text: str) -> bool {
+    text.len() > 0 && (has(",<=+&|:?.(", text.byte(text.len() - 1)) || text.ends_with("=>") || text == "where" || text.ends_with(" extends") || text.ends_with(" implements"))
+}
+
+/// What a block with the head `text` holds, when the head declares something with a name.
+priv fn head_kind(id: str, text: str, kind: u8, top: bool, code: bool) -> Option<Holds> {
+    let own = after_notes(text, id == "c")
+    let typed = in_list(TYPED_LANGS, id)
+    if typed && kind == BRACE && !code && (id != "c" || own.contains("(")) && !type_word(own) && is_method(own) { return .Some(.Code) }
+    // A word that comes before a bracket may be the name of a call.
+    let seen = if kind == PAREN { "$own(" } else if kind == BRACKET { "$own[" } else { own.clone() }
+    if declared(seen, top) is .Some(w) {
+        let (word, next) = w
+        if in_list(SCOPE_WORDS, word) {
+            // Go names the receiver first.
+            let rest = seen[next..].clone()
+            if id == "go" && rest.starts_with("()") { rest = rest[2..].trim().clone() }
+            let named = rest.len() > 0 && (is_letter(rest.byte(0)) || has("<*`\"@#$$", rest.byte(0)))
+            if named { return .Some(if in_list("fn func fun function def", word) { .Code } else { .Members }) }
+        } else {
+            return .Some(if word == "test" || own.ends_with("=>") || own.contains("function") { .Code } else if in_list(TOP_WORDS, word) { .Other } else { .Members })
+        }
+    }
+    .None
+}
+
+/// `web_function` for a head that may have attributes, or other members of an object on its line.
+priv fn web_member(text: str, member: bool) -> Option<Holds> {
+    let own = after_notes(text, false)
+    if web_function(own, member) is .Some(h) { return .Some(h) }
+    // One line may hold several members of an object.
+    let comma: u64 = 0
+    for i in 0..own.len() { if own.byte(i) == ',' { comma = i + 1 } }
+    if comma > 0 { web_function(own[comma..].trim(), member) } else { .None }
+}
+
+/// `text` without the attributes before a declaration, and in C++ without `template <…>`.
+priv fn after_notes(text: str, c: bool) -> str {
+    let at: u64 = 0
+    let n = text.len()
+    loop {
+        while at < n && text.byte(at) == ' ' { at += 1 }
+        if at < n && text.byte(at) == '@' && !text[at..].starts_with("@interface") {
+            at += 1
+            while at < n && (is_letter(text.byte(at)) || text.byte(at) == '.') { at += 1 }
+            if text[at..].starts_with("()") { at += 2 }
+            continue
+        }
+        if text[at..].starts_with("[]") && at + 2 < n && !has("(=:?", text.byte(at + 2)) && !text[at + 2..].trim().starts_with("(") && !text[at + 2..].trim().starts_with("=") { at += 2; continue }
+        if text[at..].starts_with("#[]") { at += 3; continue }
+        if c && text[at..].starts_with("typedef ") { at += 8; continue }
+        if c && text[at..].starts_with("template") {
+            let i = at + 8
+            let open: u64 = 0
+            while i < n {
+                if text.byte(i) == '<' { open += 1 }
+                if text.byte(i) == '>' { if open <= 1 { break }; open -= 1 }
+                i += 1
+            }
+            if i < n { at = i + 1; continue }
+        }
+        return text[at..].clone()
+    }
+}
+
+/// Whether a type is declared, which may have brackets after its name.
+priv fn type_word(text: str) -> bool {
+    let w = declared(text, false) ?? return false
+    in_list("class interface enum record namespace union", w.0) && !(w.0 == "enum" && text.contains(")"))
+}
+
+/// Whether `text` is a method or function of Java, C# or C, which have no word for it: a name, brackets, and nothing
+/// after them that a call or a value would have.
+priv fn is_method(text: str) -> bool {
+    let first: u64 = 0
+    while first < text.len() && is_letter(text.byte(first)) { first += 1 }
+    if text.starts_with("#") || in_list(CONTROL, text[0..first]) { return false }
+    let from: u64 = 0
+    loop {
+        let open = text.find_from("()", from) ?? return false
+        let end = open
+        while end > 0 && text.byte(end - 1) == ' ' { end -= 1 }
+        let start = end
+        while start > 0 && is_letter(text.byte(start - 1)) { start -= 1 }
+        let before = text[0..start].clone()
+        let sign = before.contains("operator")
+        if !sign && (before.contains("=") || before.contains("->")) { return false }
+        let rest = text[open + 2..].trim().clone()
+        let word: u64 = 0
+        while word < rest.len() && is_letter(rest.byte(word)) { word += 1 }
+        let ends = rest.len() == 0 || has(":&", rest.byte(0)) || (rest.starts_with("->") && start < end) || rest.starts_with("__") || in_list("const noexcept override final throws where volatile try throw", rest[0..word])
+        if ends && (sign || (start < end && !in_list(CONTROL, text[start..end]) && !(text.byte(start) >= '0' && text.byte(start) <= '9'))) { return true }
+        from = open + 2
+    }
+}
+
+/// What the function or class `text` of JavaScript holds, when a method, a field or a variable gives it a name.
+priv fn web_function(text: str, member: bool) -> Option<Holds> {
+    let at: u64 = 0
+    let n = text.len()
+    loop {
+        while at < n && (text.byte(at) == ' ' || text.byte(at) == '*') { at += 1 }
+        let end = at
+        while end < n && is_name(text.byte(end)) { end += 1 }
+        // One of these may be the name itself.
+        if end >= n || !in_list(WEB_MODIFIERS, text[at..end]) || !(text.byte(end) == ' ' || text.byte(end) == '*') { break }
+        let next = end
+        while next < n && text.byte(next) == ' ' { next += 1 }
+        if next < n && !is_name(text.byte(next)) && !has("*#[\"", text.byte(next)) { break }
+        at = next
+    }
+    let end = at
+    if text[at..].starts_with("\"\"") || text[at..].starts_with("[]") { end = at + 2 } else { while end < n && (is_name(text.byte(end)) || has("#.", text.byte(end))) { end += 1 } }
+    // `a.b[c] = function () {`
+    while text[end..].starts_with("[]") { end += 2 }
+    if end == at || (!member && in_list(WEB_CONTROL, text[at..end])) || text[at..end] == "function" { return .None }
+    let rest = text[end..].trim().clone()
+    if rest.starts_with("?") || rest.starts_with("!") { rest = rest[1..].trim().clone() }
+    if rest.starts_with("<") { rest = rest[past_types(rest)..].trim().clone() }
+    if rest.starts_with("()") {
+        let tail = rest[2..].trim().clone()
+        return if (tail.len() == 0 || tail.starts_with(":")) && !text[at..end].contains(".") { .Some(.Code) } else { .None }
+    }
+    if rest.len() == 0 || !has("=:", rest.byte(0)) { return .None }
+    let value = rest[1..].trim().clone()
+    if rest.starts_with(":") {
+        // What follows may be a type, with the value after it.
+        for i in 1..rest.len() {
+            if rest.byte(i) == '=' && !has("=!<>", rest.byte(i - 1)) && (i + 1 >= rest.len() || !has("=>", rest.byte(i + 1))) { value = rest[i + 1..].trim().clone(); break }
+        }
+    }
+    if value.starts_with("async") && value.len() > 5 && !is_name(value.byte(5)) { value = value[5..].trim().clone() }
+    if value.starts_with("function") && (value.len() == 8 || !is_name(value.byte(8))) { return .Some(.Code) }
+    if value.starts_with("class") && (value.len() == 5 || value.byte(5) == ' ') { return .Some(.Members) }
+    if !value.ends_with("=>") { return .None }
+    if value.starts_with("()") || value.starts_with("<") { return .Some(.Code) }
+    let word: u64 = 0
+    while word < value.len() && is_name(value.byte(word)) { word += 1 }
+    if word > 0 && value[word..].trim() == "=>" { .Some(.Code) } else { .None }
+}
+
+/// Past the `<…>` that `text` begins with.
+priv fn past_types(text: str) -> u64 {
+    let open: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '<' { open += 1 }
+        if text.byte(i) == '>' && (i == 0 || text.byte(i - 1) != '=') { if open <= 1 { return i + 1 }; open -= 1 }
+    }
+    text.len()
+}
+
+priv fn is_name(b: u8) -> bool { is_letter(b) || b == '$' }
+
 /// Climbs from line `line` to the left edge, or to where the climb before began.
-priv fn Around.move_to(mut a: Around, mut d: Doc, line: u64) {
+priv fn Around.climb(mut a: Around, mut d: Doc, line: u64) {
     if !in_list(SCOPED_LANGS, d.lang.id) || line >= d.lines() { a.levels.clear(); return }
     d.prepare()
     let (start, _) = opener(mut d, line)
@@ -146,9 +400,12 @@ priv fn is_note(g: Grammar, lx: Lx, text: str) -> bool {
 }
 
 /// Whether `text`, a line without its indent, declares something that has a body. `top` is for lines at the left edge.
-pub fn declares(text: str, top: bool) -> bool {
+pub fn declares(text: str, top: bool) -> bool { declared(text, top) is .Some(_) }
+
+/// The word that declares, and where the text after it begins.
+priv fn declared(text: str, top: bool) -> Option<(str, u64)> {
     let at: u64 = 0
-    let named = false
+    let named: Option<(str, u64)> = .None
     loop {
         let end = at
         while end < text.len() && is_letter(text.byte(end)) { end += 1 }
@@ -158,9 +415,9 @@ pub fn declares(text: str, top: bool) -> bool {
         let b: u8 = if next < text.len() { text.byte(next) } else { ' ' }
         let name = next > end && (is_letter(b) || b >= 128)
         let quote = b == '"' || b == '\''
-        if in_list(SCOPE_WORDS, word) { return b != '=' && b != ':' && b != '.' && b != ',' && b != ')' }
-        if in_list(LOOSE_WORDS, word) { return name || (word == "test" && (quote || b == '(')) }
-        if in_list(TOP_WORDS, word) && top && name { named = true }
+        if in_list(SCOPE_WORDS, word) { return if has("=:.,)", b) { .None } else { .Some((word, next)) } }
+        if in_list(LOOSE_WORDS, word) { return if name || (word == "test" && (quote || b == '(')) { .Some((word, next)) } else { .None } }
+        if in_list(TOP_WORDS, word) && top && name { named = .Some((word.clone(), next)) }
         if !in_list(MODIFIERS, word) { return named }
         // `pub(crate) fn` and `extern "C" fn`.
         if b == '(' || b == '"' {

@@ -29,6 +29,14 @@ pub fn Doc.has_index(mut d: Doc) -> bool {
     d.index.len() > 0 || d.anchors.len() > 0
 }
 
+/// An index of the text up to byte `to` alone, when all of it has none yet and is much longer. It tells what is around the
+/// lines before `to`; to read a long file whole for a few lines at its start would take most of a search.
+pub fn Doc.index_until(d: Doc, to: u64) -> Option<Index> {
+    if d.indexed || to > d.text.len() / 2 { return .None }
+    let rules = scan_of(d.lang) ?? return .None
+    index_in(d.text, move rules, MIN_BLOCK, MAX_INDEX, to)
+}
+
 /// The state at the start of line `i`. The document must have an index.
 pub fn Doc.state_by_index(d: Doc, i: u64) -> Lx {
     let to = d.starts[i]
