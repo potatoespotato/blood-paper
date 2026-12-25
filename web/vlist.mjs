@@ -48,10 +48,13 @@ export class VirtualList {
   /**
    * With `wrap`, a long line takes several rows, and the pages tell which line each row belongs to.
    * @param load (from, count) => Promise<{rev, rows, nums, cont}>, counted in rows
+   * @param onNumber called with the line, from 0, whose number was clicked
    * @param onStale called when the server answers with another revision of the file
    */
-  constructor(host, { lines, rows, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove }) {
+  constructor(host, { lines, rows, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove, onNumber }) {
     Object.assign(this, { rows, wrap, rev, rowHeight, load, onStale, onMove });
+    /** The lines with a mark, from 0. */
+    this.marks = new Set();
     this.pages = new Map();
     this.waiting = new Set();
     this.shown = new Map();
@@ -86,6 +89,10 @@ export class VirtualList {
       event.clipboardData.setData('text/plain', text);
       event.preventDefault();
     });
+    this.el.addEventListener('click', ({ target }) => {
+      const line = target.closest?.('.ln') && this.lineAt(target);
+      if (line !== undefined && line !== null) onNumber?.(line);
+    });
     this.observer = new ResizeObserver(() => this.resized());
     this.observer.observe(this.el);
     this.draw();
@@ -105,6 +112,18 @@ export class VirtualList {
     if (!this.wrap) return row;
     const num = this.pages.get(Math.floor(row / PAGE))?.nums[row % PAGE];
     return num && num - 1;
+  }
+
+  /** The line, from 0, that a node on screen belongs to; undefined for a node outside the text. */
+  lineAt(node) {
+    const row = (node?.nodeType === 1 ? node : node?.parentElement)?.closest('.row');
+    for (const [i, box] of this.shown) if (box === row) return this.lineOf(i);
+    return undefined;
+  }
+
+  setMarks(lines) {
+    this.marks = new Set(lines);
+    for (const [i, row] of this.shown) this.dress(row, i);
   }
 
   scrolled() {
@@ -193,11 +212,22 @@ export class VirtualList {
     this.onMove?.(this.topLine);
   }
 
+  /** Whether a row goes on with the line of the row before it. */
+  goesOn(i) {
+    const page = this.pages.get(Math.floor(i / PAGE));
+    return this.wrap > 0 && !!page && (i % PAGE ? page.nums[i % PAGE] === page.nums[i % PAGE - 1] : page.cont);
+  }
+
+  dress(row, i) {
+    const line = this.lineOf(i);
+    row.className = `row${line === this.target ? ' target' : ''}${this.goesOn(i) ? ' cont' : ''}${this.marks.has(line) ? ' marked' : ''}`;
+  }
+
   fill(row, i) {
     const page = this.pages.get(Math.floor(i / PAGE));
     const line = this.lineOf(i);
-    const cont = this.wrap > 0 && !!page && (i % PAGE ? page.nums[i % PAGE] === page.nums[i % PAGE - 1] : page.cont);
-    row.className = `row${line === this.target ? ' target' : ''}${cont ? ' cont' : ''}`;
+    const cont = this.goesOn(i);
+    this.dress(row, i);
     row.innerHTML = rowHtml(cont || line === undefined ? '' : line + 1, page?.rows[i % PAGE] ?? '');
   }
 

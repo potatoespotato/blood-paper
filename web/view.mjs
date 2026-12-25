@@ -6,6 +6,7 @@ import { enliven, makePart, pictureBox } from './sheet.mjs';
 import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
 import { VirtualList, copiedText } from './vlist.mjs';
+import { loadMarks, marks, nextMark, toggleMark } from './marks.mjs';
 import { clearTints, tints, tintParam, toggleTint } from './tints.mjs';
 
 const REMEMBER_MS = 300;
@@ -102,6 +103,8 @@ async function showFile({ p: path, l: mark = -1, code, source, line, top }, mine
   if (mine !== turn) return;
   // Markdown opens as a page; its source is only shown when a search result leads to a line of it.
   const coded = info.kind !== 'image' && (mark >= 0 || (info.kind === 'html' ? Boolean(code) : !isSheet(info)));
+  await loadMarks(coded ? { p: path, ...asSource(source) } : null);
+  if (mine !== turn) return;
   shown.value = { path, info, coded };
   // The headings of the last text stay until the new ones are known, or the page would jump twice.
   if (info.kind !== 'markdown' || coded) toc.value = null;
@@ -134,6 +137,7 @@ function showCode(info, row, mark = -1, exact = true) {
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
+    onNumber: (line) => mark(line),
     load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asParams(sought), ...tintParam() }),
     onStale: () => reload(),
     onMove: (at) => {
@@ -141,6 +145,7 @@ function showCode(info, row, mark = -1, exact = true) {
       status.value = `${remark ? `${remark.text} · ` : ''}строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`;
     },
   });
+  list.setMarks(marks.value);
   if (row > 0 || mark >= 0) list.goTo(row, Math.min(mark, info.lines - 1), !exact);
   list.el.focus({ preventScroll: true });
 }
@@ -176,6 +181,9 @@ export async function reload() {
   const { top } = scroll();
   try {
     const info = await openInfo(path, list?.topLine ?? 0, before.source);
+    if (mine !== turn) return;
+    // The text under a mark may be another one now.
+    if (coded) await loadMarks({ p: path, ...asSource(before.source) });
     if (mine !== turn) return;
     shown.value = { path, info, coded };
     await draw(mine, { top, row: info.at });
@@ -280,6 +288,30 @@ function scrollToEnd() {
   down();
 }
 
+/** Marks a line of the code on screen, or takes its mark away. */
+async function mark(line) {
+  const problem = await toggleMark(line);
+  if (problem && list) say(problem);
+}
+
+/** Marks the line of the selection, or else the one gone to last. */
+function markHere() {
+  const selection = getSelection();
+  const line = selection.isCollapsed ? undefined : list.lineAt(selection.getRangeAt(0).startContainer);
+  if (line !== undefined) mark(line);
+  else if (list.target >= 0) mark(list.target);
+  else say('Выделите текст в строке или щёлкните по её номеру');
+}
+
+/** Goes to the next marked line, or to the one before, and from the last to the first. */
+export function stepMark(back) {
+  if (!list) return;
+  const from = marks.value.includes(list.target) ? list.target : list.topLine + (back ? 0 : -1);
+  const line = nextMark(marks.value, from, back);
+  if (line === undefined) say('В файле нет меток');
+  else goToLine(line + 1);
+}
+
 /** Gives all places of the selected text a color, or takes it away. */
 function tintSelection() {
   const text = copiedText(getSelection()) ?? getSelection().toString();
@@ -306,6 +338,7 @@ export function motionAct({ name, count }) {
     case 'previous': return list && (() => stepMatch(true));
     case 'tint': return list && tintSelection;
     case 'untint': return list && clearTints;
+    case 'mark': return list && markHere;
     default: return null;
   }
 }
@@ -332,6 +365,7 @@ export function start() {
     const { topRow, topLine } = list;
     showCode({ ...shown.value.info, line: topLine }, topRow);
   });
+  onChange(() => marks.value, () => list?.setMarks(marks.value));
   onChange(() => tints.value, () => list?.refresh());
   onChange(() => prefs.value.wrap, () => { if (list) reload(); });
   onChange(() => rulesSaved.value, () => { if (shown.value.query) navigate({ ...place.value, ...scroll() }); else reload(); });

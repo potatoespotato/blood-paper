@@ -3,6 +3,7 @@ import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
 import { Folders } from './folders.mjs';
 import { GoToLine } from './goto.mjs';
+import { Marks } from './marks.mjs';
 import { motionReader } from './motions.mjs';
 import { Picker } from './picker.mjs';
 import { RuleEditor, ruleFromSelection } from './rules.mjs';
@@ -12,7 +13,7 @@ import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, pl
 import { applyPrefs } from './theme.mjs';
 import { Tints } from './tints.mjs';
 import { Files, focusFilter } from './tree.mjs';
-import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
+import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMark, stepMatch } from './view.mjs';
 
 function Top() {
   const { path, query } = shown.value;
@@ -43,7 +44,7 @@ function Status() {
         <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
-      ${coded && html`<${Tints} />`}
+      ${coded && html`<${Marks} /><${Tints} />`}
     </footer>`;
 }
 
@@ -73,6 +74,7 @@ addEventListener('keydown', (event) => {
   const act = (() => {
     if (motion) return motionAct(motion);
     if (event.key === 'F3' && !ctrl && !event.altKey) return codeOnScreen() ? () => stepMatch(event.shiftKey) : null;
+    if (event.key === 'F2' && !ctrl && !event.altKey) return codeOnScreen() ? () => stepMark(event.shiftKey) : null;
     if (ctrl && event.code === 'KeyG' && !event.shiftKey) return codeOnScreen() ? () => { lineOpen.value = true; } : null;
     if (ctrl && event.code === 'KeyF') {
       // Prose is wholly in the page, so the browser's own search works there.

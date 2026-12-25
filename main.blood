@@ -140,6 +140,8 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
         b.add(.Get, "/api/find", 19)?
         b.add(.Post, "/api/blocks", 20)?
         b.add(.Post, "/api/try", 21)?
+        b.add(.Get, "/api/marks", 22)?
+        b.add(.Post, "/api/marks", 23)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -187,6 +189,8 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             20 => split_sample(req),
             21 => st.with { mut s => try_rule(mut s, root, param(req, "p"), req, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            22 => st.with { mut s => file_marks(mut s, root, param(req, "p"), req, state, false, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            23 => st.with { mut s => file_marks(mut s, root, param(req, "p"), req, state, true, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")
@@ -307,6 +311,20 @@ priv fn try_rule(mut s: State, root: str, path: str, req: http.Request, rules: R
     if path.len() == 0 { return http.Response.json(200, untried(rule.pattern(false, false), "", 0)) }
     try { open_doc(mut s.docs, root, path, rules, as_source(req))? } catch { e => return why(e) }
     http.Response.json(200, s.docs[s.docs.len() - 1].try_rule(rule, marker))
+}
+
+/// The marked lines of a file; with `save` they are first replaced by those in the body.
+priv fn file_marks(mut s: State, root: str, path: str, req: http.Request, state: str, save: bool, rules: Rules) -> http.Response needs { std.sys.Fs } {
+    try { open_doc(mut s.docs, root, path, rules, as_source(req))? } catch { e => return why(e) }
+    let last = s.docs.len() - 1
+    let m = read_marks(state)
+    if save {
+        let lines = lines_in(req) ?? return refuse(422, "expected the numbers of lines")
+        m.put(s.docs[last], lines)
+        let saved = write_whole(marks_file(state), std.bytes.of_str(std.json.encode(m)))
+        if saved.status != 200 { return saved }
+    }
+    http.Response.json(200, MarkLines { lines: m.lines(s.docs[last]) })
 }
 
 /// The file itself. Everything but images is plain text, and nothing in it may run.

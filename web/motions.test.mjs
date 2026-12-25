@@ -24,7 +24,7 @@ function press(reader, text, { russian = false } = {}) {
 
 const CASES = {
   j: ['down', 0], k: ['up', 0], '10j': ['down', 10], '^d': ['halfDown', 0], '3^u': ['halfUp', 3], gg: ['start', 0], G: ['end', 0],
-  '1500G': ['end', 1500], '1500gg': ['start', 1500], '/': ['find', 0], n: ['next', 0], N: ['previous', 0], c: ['tint', 0], C: ['untint', 0],
+  '1500G': ['end', 1500], '1500gg': ['start', 1500], '/': ['find', 0], n: ['next', 0], N: ['previous', 0], c: ['tint', 0], C: ['untint', 0], m: ['mark', 0],
 };
 
 for (const russian of [false, true]) {

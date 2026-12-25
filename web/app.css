@@ -315,3 +315,6 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .tint { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: var(--radius); font-family: var(--font-mono); }
 .tint > span { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
 .tint button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.vlist .ln { cursor: pointer; }
+.vlist .ln:hover { color: var(--text); }
+.row.marked .ln { color: var(--bg-card); background: var(--accent-1); font-weight: 600; }
