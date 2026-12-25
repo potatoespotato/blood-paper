@@ -59,6 +59,8 @@ priv fn offsets(hay: [u8], needle: [u8], word: bool, limit: u64) -> Vec<u64> {
 pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
     let out: Vec<Hunk> = []
     let around = Around {}
+    let near: Vec<Index> = []
+    if at.len() > 0 && has_blocks(d.lang) { if d.index_until(d.line_end(line_of(d, at[at.len() - 1]))) is .Some(x) { near.push(move x) } }
     let i: u64 = 0
     while i < at.len() {
         let line = line_of(d, at[i])
@@ -78,7 +80,7 @@ pub fn hunks_of(mut d: Doc, at: Vec<u64>, len: u64) -> Vec<Hunk> {
         }
         let to = std.num.min(last + CONTEXT + 1, d.lines())
         let rows = excerpt(mut d, from, to, marks)
-        let scope = scope_lines(mut d, hit_lines[0], from, mut around)
+        let scope = scope_lines(mut d, hit_lines[0], from, mut around, near)
         out.push(Hunk { from, rows, hits: hit_lines, scope })
     }
     out

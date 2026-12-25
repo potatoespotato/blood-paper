@@ -31,7 +31,7 @@
 | `search.blood` | поиск и фрагменты |
 | `filter.blood` | отбор строк, их ряды и шаг по совпадениям среди них, см. `specs/filter.md` |
 | `marks.blood` | метки строк и их файл |
-| `scope.blood` | объявления вокруг строки, по отступам |
+| `scope.blood` | объявления вокруг строки: по индексу блоков, без него — по отступам |
 | `near.blood` | соседнее совпадение и отметки совпадений в показанных рядах |
 | `pretty.blood`, `pretty_js.blood` | разворот minified JSON и JavaScript, см. `specs/minified.md` |
 | `markdown.blood` | Markdown → HTML порциями, код и схемы внутри |

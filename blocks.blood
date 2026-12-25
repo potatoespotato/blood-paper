@@ -45,7 +45,8 @@ pub struct Frame { pub start: u32, pub braces: u32 }
 @derive(Copy)
 struct SyncPoint { at: u32, end: u32, closed: u32, frames: u32, depth: u32, kind: u8 }
 
-pub struct Index { pub blocks: Vec<Region>, marks: Vec<SyncPoint>, frames: Vec<Frame>, rules: LangScan }
+/// `whole` tells that brackets match; without that there are no blocks.
+pub struct Index { pub blocks: Vec<Region>, marks: Vec<SyncPoint>, frames: Vec<Frame>, rules: LangScan, pub whole: bool }
 
 /// How strings of one quote end besides at the quote.
 @derive(Copy, Eq)
@@ -489,23 +490,30 @@ priv fn python_block(s: [u8], at: u64) -> Option<u8> {
 
 /// The index of `text`, or none when it would be too large or, in a language where that matters, brackets do not match.
 /// Elsewhere such brackets only leave the index without blocks: strings and comments do not depend on them.
-/// Blocks shorter than `least` bytes are left out.
-pub fn index_of(text: str, move rules: LangScan, least: u64, limit: u64) -> Option<Index> {
+/// Blocks shorter than `least` bytes are left out, but for those of Python.
+pub fn index_of(text: str, move rules: LangScan, least: u64, limit: u64) -> Option<Index> { index_in(text, move rules, least, limit, text.len()) }
+
+/// `index_of` for the bytes before `to`: blocks open there are taken to end with the text. Under `#if` the same bracket
+/// may stand twice, so where that is possible the pass goes on until those blocks have ended.
+priv fn index_in(text: str, move rules: LangScan, least: u64, limit: u64, to: u64) -> Option<Index> {
     let s: [u8] = text
     let n = s.len()
     if n >= NOWHERE.to_u64() { return .None }
-    let out = Index { blocks: [], marks: [], frames: [], rules: move rules }
+    let out = Index { blocks: [], marks: [], frames: [], rules: move rules, whole: true }
     let k = Walk { at: 0, closed: NOWHERE, frames: [], opens: [], bad: false, fresh: true, code_end: 0, note: 0, note_end: 0, wasted: 0 }
     let next = MARK_STEP
     let python = out.rules.python
     let line_start = python
+    let twice = in_list("c csharp swift", out.rules.lang.id)
+    let part = false
     loop {
+        if k.at >= to && to < n && (!twice || k.opens.len() == 0 || k.opens[0].at.to_u64() >= to) { part = true; break }
         if k.at >= next && k.opens.len() * 16 + out.blocks.len() * 16 + out.marks.len() * 24 + out.frames.len() * 8 > limit { return .None }
         // A text full of regexes without an end is not JavaScript, and each was looked for up to the end of its line.
         if k.wasted > n * 2 + 1_000_000 { return .None }
         if line_start {
             line_start = false
-            if !k.opens.any({ o => o.kind <= PAREN }) { python_blocks(mut out, mut k, s, least) }
+            if !k.opens.any({ o => o.kind <= PAREN }) { python_blocks(mut out, mut k, s) }
         }
         let was = k.closed
         // After a comment the pass could not go on: it has to know what stands before.
@@ -563,10 +571,11 @@ pub fn index_of(text: str, move rules: LangScan, least: u64, limit: u64) -> Opti
             out.blocks.push(Region { start: e.from.to_u32(), end: e.to.to_u32(), up, kind: e.kind })
         }
     }
-    if python { while k.opens.len() > 0 && k.opens[k.opens.len() - 1].kind >= DEF { let o = k.opens[k.opens.len() - 1]; k.opens.truncate(k.opens.len() - 1); out.close(o, python_end(s, k.code_end, n), least) } }
-    if k.opens.len() > 0 || k.bad {
+    if python { while k.opens.len() > 0 && k.opens[k.opens.len() - 1].kind >= DEF { let o = k.opens[k.opens.len() - 1]; k.opens.truncate(k.opens.len() - 1); out.close(o, python_end(s, k.code_end, n), 0) } }
+    if (k.opens.len() > 0 && !part) || k.bad {
         if out.rules.web { return .None }
         out.blocks.clear()
+        out.whole = false
     }
     .Some(out)
 }
@@ -584,7 +593,7 @@ priv fn python_end(s: [u8], at: u64, to: u64) -> u64 {
 }
 
 /// At the start of a Python line outside brackets: ends the blocks it is not in and opens its own.
-priv fn python_blocks(mut out: Index, mut k: Walk, s: [u8], least: u64) {
+priv fn python_blocks(mut out: Index, mut k: Walk, s: [u8]) {
     let .Some(line) = python_line(s, k.at) else { return }
     let (indent, at) = line
     let ended: Option<u64> = .None
@@ -593,7 +602,8 @@ priv fn python_blocks(mut out: Index, mut k: Walk, s: [u8], least: u64) {
         k.opens.truncate(k.opens.len() - 1)
         let end = ended ?? python_end(s, std.num.max(k.code_end, o.at.to_u64()), k.at)
         ended = .Some(end)
-        out.close(o, end, least)
+        // However short: they are few, and the scope of a line is read from them.
+        out.close(o, end, 0)
     }
     let .Some(kind) = python_block(s, at) else { return }
     let up = out.around(k)
@@ -675,4 +685,120 @@ pub fn nesting(text: str, from: u64, at: u64) -> u64 {
     let depth: u64 = 1
     let _ = comment_end(s, from + 2, "*/", true, at, mut depth)
     std.num.max(depth, 1)
+}
+
+/// The pass from the last place kept at `at` or before it.
+priv fn Index.walk(x: Index, s: [u8], at: u64) -> Walk {
+    let k = Walk { at: 0, closed: NOWHERE, frames: [], opens: [], bad: false, fresh: true, code_end: 0, note: 0, note_end: 0, wasted: 0 }
+    let lo: u64 = 0
+    let hi = x.marks.len()
+    while lo < hi { let mid = (lo + hi) / 2; if x.marks[mid].at.to_u64() <= at { lo = mid + 1 } else { hi = mid } }
+    if lo == 0 { return k }
+    let m = x.marks[lo - 1]
+    for i in 0..m.depth.to_u64() { k.frames.push(x.frames[m.frames.to_u64() + i]) }
+    k.closed = m.closed
+    k.at = m.end.to_u64()
+    k.fresh = k.at == 0 || s[k.at - 1] == '\n'
+    k
+}
+
+/// The brackets around byte `at`, the outermost first; in Python its functions and classes.
+pub fn Index.outer(x: Index, text: str, at: u64) -> Vec<Region> {
+    let out: Vec<Region> = []
+    let lo: u64 = 0
+    let hi = x.blocks.len()
+    while lo < hi { let mid = (lo + hi) / 2; if x.blocks[mid].start.to_u64() < at { lo = mid + 1 } else { hi = mid } }
+    let i: u32 = if lo > 0 { (lo - 1).to_u32() } else { NOWHERE }
+    while i != NOWHERE {
+        let b = x.blocks[i.to_u64()]
+        if b.end.to_u64() > at && ((b.kind <= PAREN && !x.rules.python) || b.kind == DEF || b.kind == CLASS) { out.push(b) }
+        i = b.up
+    }
+    out.reverse()
+    if x.rules.python { return out }
+    // Those too short for the index begin close to `at`.
+    let s: [u8] = text
+    let k = x.walk(s, at - std.num.min(at, MIN_BLOCK))
+    loop {
+        let e = k.step(x.rules, s)
+        if e.kind == END || e.from >= at { break }
+        if e.kind <= PAREN { k.opens.push(Open { at: e.from.to_u32(), block: 0, indent: 0, kind: e.kind }) }
+        if e.kind == CLOSE {
+            let last = k.opens.len()
+            k.closed = if last > 0 { k.opens[last - 1].at } else { NOWHERE }
+            if last > 0 { k.opens.truncate(last - 1) }
+        }
+    }
+    let last: u64 = if out.len() > 0 { out[out.len() - 1].start.to_u64() + 1 } else { 0 }
+    for o in k.opens { if o.at.to_u64() >= last { out.push(Region { start: o.at, end: o.at, up: NOWHERE, kind: o.kind }) } }
+    out
+}
+
+/// A line of the text before a bracket, from byte `at`. What stands in brackets is left out of `text`, a string is `""`.
+pub struct HeadLine { pub at: u64, pub text: str }
+
+/// Longer text before a bracket is not looked at.
+const MAX_HEAD: u64 = 2048
+
+/// Whether a `<` of a list of types is still open.
+priv fn in_types(lines: Vec<HeadLine>) -> bool {
+    let open: u64 = 0
+    for l in lines {
+        for i in 0..l.text.len() {
+            if l.text.byte(i) == '<' { open += 1 }
+            if l.text.byte(i) == '>' && open > 0 && (i == 0 || l.text.byte(i - 1) != '=') { open -= 1 }
+        }
+    }
+    open > 0
+}
+
+/// The text before the bracket at `p` since the statement or block before it, but not from before `from`.
+pub fn Index.head(x: Index, text: str, from: u64, p: u64) -> Vec<HeadLine> {
+    let s: [u8] = text
+    let lo = text.floor_char_boundary(std.num.max(from, p - std.num.min(p, MAX_HEAD)))
+    let k = x.walk(s, lo)
+    let out: Vec<HeadLine> = [HeadLine { at: lo, text: "" }]
+    let depth: u64 = 0
+    // A block has ended, and what follows it tells whether the statement has.
+    let ended = false
+    let done = k.at
+    loop {
+        let e = k.step(x.rules, s)
+        let stop = std.num.min(e.from, p)
+        if depth == 0 {
+            for i in std.num.max(done, lo)..stop {
+                let b = s[i]
+                if ended && b > ' ' { ended = false; if !has("=|&>", b) && !(b == ',' && in_types(out)) && !(x.rules.lang.id == "blood" && s[i - 1] == ' ' && at_word(s, i, "fails ")) { out = [HeadLine { at: i, text: "" }] } }
+                if b == ';' { out = [HeadLine { at: i + 1, text: "" }]; continue }
+                if b == '\n' { out.push(HeadLine { at: i + 1, text: "" }); continue }
+                let n = out.len() - 1
+                if out[n].text.len() == 0 { if b <= ' ' { continue }; out[n].at = i }
+                // Other alphabets only have to look like a name.
+                if b < 128 { out[n].text.push_byte(b) } else { out[n].text.push("x") }
+            }
+        }
+        if e.kind == END || e.from >= p {
+            // `function f() {}` and then a block or a call of its own.
+            return if ended && (s[p] == '(' || out[out.len() - 1].text.len() == 0) { [HeadLine { at: p, text: "" }] } else { out }
+        }
+        done = k.at
+        if e.from < lo {
+            if e.kind == CLOSE && k.at > lo { out = [HeadLine { at: k.at, text: "" }] }
+            continue
+        }
+        let n = out.len() - 1
+        if e.kind == CLOSE {
+            if depth == 0 { out = [HeadLine { at: k.at, text: "" }]; continue }
+            depth -= 1
+            if depth == 0 { out[n].text.push(if s[e.from] == '}' { "}" } else if s[e.from] == ']' { "]" } else { ")" }); ended = s[e.from] == '}' }
+            if k.opens.len() > 0 { k.closed = k.opens[k.opens.len() - 1].at; k.opens.truncate(k.opens.len() - 1) }
+            continue
+        }
+        if depth == 0 && e.kind != COMMENT && e.kind != LINE {
+            if ended { ended = false; out = [HeadLine { at: e.from, text: "" }]; n = 0 }
+            if out[n].text.len() == 0 { out[n].at = e.from }
+            out[n].text.push(if e.kind == BRACE { "{" } else if e.kind == BRACKET { "[" } else if e.kind == PAREN { "(" } else { "\"\"" })
+        }
+        if e.kind <= PAREN { depth += 1; k.opens.push(Open { at: e.from.to_u32(), block: 0, indent: 0, kind: e.kind }) }
+    }
 }

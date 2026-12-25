@@ -75,6 +75,7 @@ test "an excerpt does not repeat the declarations it shows" {
 test "matches one after another get the scope each would get alone" {
     let texts = [
         ("a.py", "class A:\n    x\n    def f(\n        a,\n    ):\n        x\n# x\n        \"\"\"x\nx\n  x\n        \"\"\"\n        if a:\n            x\n        x\n    x\n    def g():\n        x\nx\ndef h():\n    x\n"),
+        ("a.js", "(function () {\n  x\n  const a = {\n    b() {\n      x\n      c(() => {\n        x\n      });\n    },\n    d: () => {\n      x\n    },\n  };\n  x\n})();\nx\nclass A {\n  x\n  f() {\n    x\n  }\n}\n"),
         ("a.rs", "impl A {\n    x\n    fn f(\n        x\n    ) -> u8 {\n        x\n    }\n    /* x\nx\n    */\n    fn g() {\n        if x {\n            x\n        } else {\n            x\n        }\n    }\n}\nx\n"),
     ]
     for (path, text) in texts {
@@ -84,10 +85,114 @@ test "matches one after another get the scope each would get alone" {
             let i: u64 = 0
             while i < d.lines() {
                 let shown: Vec<u64> = []
-                for l in scope_lines(mut d, i, i, mut around) { shown.push(l.line) }
+                for l in scope_lines(mut d, i, i, mut around, []) { shown.push(l.line) }
                 assert shown == scope_of(mut d, i)
                 i += step
             }
         }
     }
+}
+
+/// The declarations around the first line with `hit`, as text.
+fn chain(path: str, text: str) -> Vec<str> {
+    let lines = text.split("\n")
+    let line: u64 = 0
+    while line < lines.len() && !lines[line].contains("hit") { line += 1 }
+    let out: Vec<str> = []
+    for i in scoped(path, text, line) { out.push(lines[i].trim().clone()) }
+    out
+}
+
+test "a method needs no word of its own" {
+    assert chain("A.java", "class A<T> {\n  @Override\n  public <R> List<R> run(int a) throws B {\n    if (a > 0) {\n      hit\n    }\n  }\n}\n") == ["class A<T> {", "public <R> List<R> run(int a) throws B {"]
+    assert chain("a.cs", "namespace N\n{\n  class A : B\n  {\n    A(int a) : base(a)\n    {\n      foreach (var x in a) {\n        hit\n      }\n    }\n  }\n}\n") == ["namespace N", "class A : B", "A(int a) : base(a)"]
+    assert chain("a.c", "static int\nrun(int a)\n{\n  LIST_FOREACH(a) {\n    hit\n  }\n}\n") == ["run(int a)"]
+    assert chain("a.cpp", "template <class T> class A {\n  A(int a)\n    : x(a),\n      y(a) {\n    hit\n  }\n};\n") == ["template <class T> class A {", "A(int a)"]
+    assert chain("a.js", "class A {\n  static async *run(a, b = {}) {\n    for (;;) {\n      hit\n    }\n  }\n}\n") == ["class A {", "static async *run(a, b = {}) {"]
+    assert chain("a.ts", "class A {\n  private get run(): Map<{ a: 1 }, B> {\n    hit\n  }\n}\n") == ["class A {", "private get run(): Map<{ a: 1 }, B> {"]
+}
+
+test "a class made in a method has methods too" {
+    assert chain("A.java", "class A {\n  void run() {\n    x = new B() {\n      public int get() {\n        hit\n      }\n    };\n  }\n}\n") == ["class A {", "void run() {", "public int get() {"]
+}
+
+test "a function is named by its variable or field, at any depth" {
+    let js = "function f() {\n  const go = async (x) => {\n    a.on('b', () => {\n      const c = {\n        run: function () {\n          hit\n        },\n      };\n    });\n  };\n}\n"
+    assert chain("a.js", js) == ["function f() {", "const go = async (x) => {", "run: function () {"]
+    assert chain("a.ts", "export const pick = <\n  A,\n  B,\n>(a: A): B => {\n  hit\n};\n") == ["export const pick = <"]
+    assert chain("a.js", "a.b.c =\n  function () {\n    hit\n  };\n") == ["a.b.c ="]
+}
+
+test "conditions, loops and functions without a name are left out" {
+    let js = "(function () {\n  if (a) {\n    while (b) {\n      try {\n        switch (c) {\n          case 1: {\n            d(function (e) {\n              hit\n            });\n          }\n        }\n      } catch (e) {\n      }\n    }\n  }\n})();\n"
+    assert chain("a.js", js) == []
+    assert chain("a.go", "func (a *A) run() {\n\tgo func() {\n\t\thit\n\t}()\n}\n") == ["func (a *A) run() {"]
+}
+
+test "what has ended is not around a line" {
+    assert chain("a.js", "function f() {}\n(function () {\n  hit\n})();\n") == []
+    assert chain("a.js", "class A {\n}\n\n{\n  hit\n}\n") == []
+    assert chain("a.py", "class A:\n    def f(self):\n        pass\n    x = {\n        1: hit\n    }\n") == ["class A:"]
+}
+
+test "CSS gives selectors and JSON gives keys" {
+    assert chain("a.css", "@media (max-width: 600px) {\n  .menu,\n  .list {\n    color: hit;\n  }\n}\n") == ["@media (max-width: 600px) {", ".menu,"]
+    assert chain("a.scss", "$$a: 1;\n.menu {\n  &:hover {\n    color: hit;\n  }\n}\n") == [".menu {", "&:hover {"]
+    assert chain("a.json", "{\n  \"no\": {},\n  \"users\": [\n    {\n      \"address\": {\n        \"city\": \"hit\"\n      }\n    }\n  ]\n}\n") == ["\"users\": [", "\"address\": {"]
+}
+
+test "code without indents has the same declarations" {
+    let js = "class A {\n  run(a) {\n    const go = () => {\n      if (a) {\n        hit\n      }\n    };\n  }\n}\n"
+    let flat = ""
+    for l in js.lines() { flat.push("${l.trim()}\n") }
+    assert chain("a.js", flat) == chain("a.js", js)
+    assert chain("a.js", flat).len() == 3
+}
+
+test "code in one line has no declarations above it" {
+    assert chain("a.ts", "class A{run(a){if(a){hit()}}}\n") == []
+    assert chain("a.json", "{\"a\":{\"b\":\"hit\"}}\n") == []
+    assert chain("a.css", "@media x{.a{color:hit}}\n") == []
+}
+
+test "a declaration is found however far above" {
+    let far = "function f() {\n${"  a();\n".repeat(30_000)}  hit\n}\n"
+    assert scoped("a.js", far, 30_001) == [0]
+    assert scoped("a.py", "class A:\n${"    a = 1\n".repeat(30_000)}    hit\n", 30_001) == [0]
+}
+
+test "without blocks the indent tells, as before" {
+    assert scoped("a.lua", "function f()\n  if a then\n    hit\n  end\nend\n", 2) == [0]
+    assert scoped("a.js", "function f() {\n  (]\n  hit\n}\n", 2) == [0]
+}
+
+test "the beginning of a long file is enough for the matches in it" {
+    let head = "class A {\n  run(a) {\n    if (a) {\n\n\n\n      needle\n"
+    let d = Doc.new("a.js", "1", lang_of("a.js"), [], "$head    }\n  }\n}\n${"b();\n".repeat(10_000)}")
+    let (hunks, _) = find_in(mut d, Query { needle: "needle", case_sensitive: true, word: false }, 10)
+    assert !d.indexed
+    let lines: Vec<u64> = []
+    for l in hunks[0].scope { lines.push(l.line) }
+    assert lines == [0, 1]
+}
+
+test "a bracket that stands twice in the beginning of a long file is noticed" {
+    let c = "void f() {\n#if A\n  if (a) {\n#else\n  if (b) {\n#endif\n  }\n}\nvoid g(int a) {\n\n\n\n\n  needle\n}\n${"int a;\n".repeat(10_000)}"
+    let d = Doc.new("a.c", "1", lang_of("a.c"), [], c.clone())
+    let (hunks, _) = find_in(mut d, Query { needle: "needle", case_sensitive: true, word: false }, 10)
+    let whole = Doc.new("a.c", "1", lang_of("a.c"), [], c)
+    let lines: Vec<u64> = []
+    for l in hunks[0].scope { lines.push(l.line) }
+    assert lines == scope_of(mut whole, 13)
+}
+
+test "the excerpt shows the declarations inside a function without a name" {
+    let js = "(function () {\n  function go() {\n    a();\n    a();\n    a();\n    needle\n  }\n})();\n"
+    let d = Doc.new("a.js", "1", lang_of("a.js"), [], js)
+    let (hunks, _) = find_in(mut d, Query { needle: "needle", case_sensitive: true, word: false }, 10)
+    assert hunks[0].scope.len() == 1 && hunks[0].scope[0].line == 1
+}
+
+test "a head in Blood may have braces of its own" {
+    assert chain("a.blood", "pub fn go(\n    a: str,\n) -> str needs { std.a } fails { std.b } {\n    hit\n}\n") == ["pub fn go("]
 }
