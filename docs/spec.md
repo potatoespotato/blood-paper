@@ -20,6 +20,7 @@
 |---|---|
 | Код: страницы строк, подсветка, перенос | `specs/highlighting.md` |
 | Логи, правила подсветки из блоков | `specs/highlighting.md` |
+| Цвет по выделению, метки, фильтр строк | `specs/filter.md` |
 | Minified JSON и JavaScript | `specs/minified.md` |
 | Схемы Mermaid | `specs/diagrams.md` |
 | HTML-страницы | `specs/html.md` |
@@ -53,6 +54,9 @@
 | Правил подсветки; блоков в правиле | 100; 60 | `MAX_RULES`, `MAX_BLOCKS`, `highlights.blood` |
 | Поиск мест блоков на один ответ | 1 MB текста | `EFFORT`, `highlights.blood` |
 | Проба правила | 200 мс | `TRY_NS`, `highlights.blood` |
+| Отбор строк фильтром | 2 с, затем частичный результат | `FILTER_NS`, `filter.blood` |
+| Меток в файле; файлов с метками | 1000; 200 | `MAX_MARKS`, `MAX_MARKED_FILES`, `marks.blood` |
+| Цветов выделения | 6 | `MAX_TINTS`, `highlights.blood` |
 | Последних папок | 30 | `MAX_FOLDERS`, `memory.blood` |
 | Размер схемы | `specs/diagrams.md` | `diagram.blood` |
 

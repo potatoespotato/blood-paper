@@ -34,6 +34,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Раскраска, свои слова | `hl.blood`, `words.blood`, `text.blood` | `docs/specs/highlighting.md` |
 | Логи | `log.blood` | `docs/specs/highlighting.md` |
 | Правила подсветки, редактор блоков | `highlights.blood`, `web/rules.mjs` | `docs/specs/highlighting.md` |
+| Фильтр строк, метки, цвет по выделению | `filter.blood`, `marks.blood`, `highlights.blood`, `web/filter.mjs`, `web/marks.mjs`, `web/tints.mjs` | `docs/specs/filter.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
 | Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
 | Объявления над фрагментом поиска | `scope.blood` | `docs/decisions/0006-scope-by-indent.md` |

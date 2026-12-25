@@ -51,8 +51,12 @@ export class VirtualList {
    * @param onNumber called with the line, from 0, whose number was clicked
    * @param onStale called when the server answers with another revision of the file
    */
-  constructor(host, { lines, rows, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove, onNumber }) {
-    Object.assign(this, { rows, wrap, rev, rowHeight, load, onStale, onMove });
+  constructor(host, { lines, rows, kept, filter, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove, onNumber }) {
+    Object.assign(this, { rows, kept, wrap, rev, rowHeight, load, onStale, onMove });
+    /** Whether rows are only some of the lines, so that the pages tell their numbers. */
+    this.picked = Boolean(filter);
+    /** Gaps are drawn between groups of lines; among single lines nearly every row would have one. */
+    this.grouped = this.picked && JSON.parse(filter).near > 0;
     /** The lines with a mark, from 0. */
     this.marks = new Set();
     this.pages = new Map();
@@ -109,7 +113,7 @@ export class VirtualList {
 
   /** The line of a row, from 0; undefined until its page has loaded. */
   lineOf(row) {
-    if (!this.wrap) return row;
+    if (!this.wrap && !this.picked) return row;
     const num = this.pages.get(Math.floor(row / PAGE))?.nums[row % PAGE];
     return num && num - 1;
   }
@@ -218,9 +222,15 @@ export class VirtualList {
     return this.wrap > 0 && !!page && (i % PAGE ? page.nums[i % PAGE] === page.nums[i % PAGE - 1] : page.cont);
   }
 
+  /** Whether lines are left out right above a row. */
+  hasGap(i) {
+    if (!this.grouped || !i || this.goesOn(i)) return false;
+    return this.lineOf(i) - this.lineOf(i - 1) > 1;
+  }
+
   dress(row, i) {
     const line = this.lineOf(i);
-    row.className = `row${line === this.target ? ' target' : ''}${this.goesOn(i) ? ' cont' : ''}${this.marks.has(line) ? ' marked' : ''}`;
+    row.className = `row${line === this.target ? ' target' : ''}${this.goesOn(i) ? ' cont' : ''}${this.marks.has(line) ? ' marked' : ''}${this.hasGap(i) ? ' gap' : ''}`;
   }
 
   fill(row, i) {
@@ -247,10 +257,13 @@ export class VirtualList {
     try {
       const page = await this.load(p * PAGE, PAGE);
       if (this.closed) return;
-      if (page.rev !== this.rev) { this.onStale(); return; }
+      // Marks put in another tab can change what a filter picks.
+      if (page.rev !== this.rev || (this.picked && page.kept !== this.kept)) { this.onStale(); return; }
       this.pages.set(p, { ...page, version });
       while (this.pages.size > KEEP_PAGES) this.pages.delete(this.pages.keys().next().value);
       for (const [i, row] of this.shown) if (Math.floor(i / PAGE) === p) this.fill(row, i);
+      const after = (p + 1) * PAGE;
+      if (this.shown.has(after)) this.dress(this.shown.get(after), after);
       this.moved();
       this.uncover();
     } catch (error) {

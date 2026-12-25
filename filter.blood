@@ -1,0 +1,210 @@
+/// Shows only some lines of a document. The lines are picked once for a filter and kept with the document;
+/// pages, steps through matches and marks then count within them.
+namespace paper
+
+/// As long as a search may take. Lines past that are left out, and the answer says so.
+const FILTER_NS: u64 = 2_000_000_000
+const MAX_NEAR: u64 = 100
+
+/// A line is picked when any condition holds: the text `q`, one of the `rules` by its place in the settings,
+/// one of the texts `tints`, a mark. `near` adds lines around it; `hide` turns the choice over and adds none.
+pub struct LineFilter { pub q: Query, pub rules: Vec<u64>, pub tints: Vec<str>, pub marks: bool, pub near: u64, pub hide: bool }
+
+/// What was picked. `key` tells for which filter, `tops` is the first row of each picked line plus the row count at width `wrap`.
+pub struct Kept { pub key: str, pub lines: Vec<u64>, pub partial: bool, pub wrap: u64, pub tops: Vec<u64> }
+
+pub fn Kept.none() -> Kept { Kept { key: "", lines: [], partial: false, wrap: 0, tops: [] } }
+
+/// Reads the filter of a request; `None` when it asks for nothing or is not one.
+pub fn filter_of(json: str) -> Option<LineFilter> {
+    if json.len() == 0 { return .None }
+    let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(json), 4)? } catch { std.json.Bad { .. } => return .None }
+    let rules: Vec<u64> = []
+    if (all.get("rules") ?? std.json.Value.Null) is .List { items } {
+        for i in 0..items.len() { if items[i].as_u64() is .Some(n) { rules.push(n) } }
+    }
+    let tints: Vec<str> = []
+    if (all.get("tints") ?? std.json.Value.Null) is .List { items } {
+        for i in 0..items.len() {
+            let t = items[i].as_str() ?? ""
+            if t.len() > 0 { tints.push(t) }
+        }
+    }
+    let near = (all.get("near") ?? std.json.Value.Null).as_u64() ?? 0
+    let f = LineFilter {
+        q: Query { needle: text_of(all, "q"), case_sensitive: flag(all, "case", false), word: flag(all, "word", false) },
+        rules, tints, marks: flag(all, "marks", false), near: std.num.min(near, MAX_NEAR), hide: flag(all, "hide", false),
+    }
+    if f.q.blank() && f.rules.len() == 0 && f.tints.len() == 0 && !f.marks { .None } else { .Some(f) }
+}
+
+/// Picks the lines for a filter, unless they are those picked last. `key` must change with all that the choice depends on.
+/// With `wrap` the document is wrapped to it already.
+pub fn Doc.keep(mut d: Doc, key: str, f: LineFilter, marked: Vec<u64>, wrap: u64) needs { std.sys.Clock } {
+    if d.kept.key != key {
+        d.kept = d.pick_lines(f, marked, std.sys.Clock.now() + FILTER_NS)
+        d.kept.key = key.clone()
+    }
+    if wrap == 0 || d.kept.wrap == wrap { return }
+    let tops: Vec<u64> = Vec.with_capacity(d.kept.lines.len() + 1)
+    let row: u64 = 0
+    for i in d.kept.lines { tops.push(row); row += d.tops[i + 1] - d.tops[i] }
+    tops.push(row)
+    d.kept.tops = tops
+    d.kept.wrap = wrap
+}
+
+priv fn Doc.pick_lines(mut d: Doc, f: LineFilter, marked: Vec<u64>, deadline: u64) -> Kept needs { std.sys.Clock } {
+    d.prepare()
+    let n = d.lines()
+    let yes: Vec<bool> = Vec.with_capacity(n)
+    for _ in 0..n { yes.push(false) }
+    let wanted: Vec<Query> = []
+    if !f.q.blank() { wanted.push(f.q.clone()) }
+    for t in f.tints { wanted.push(Query { needle: t.clone(), case_sensitive: true, word: false }) }
+    let out = Kept.none()
+    // The lines before this one have been looked at.
+    let seen: u64 = 0
+    while seen < n {
+        let to = seen + 1
+        while to < n && d.starts[to] - d.starts[seen] < BLOCK { to += 1 }
+        for q in wanted { d.pick_text(q, seen, to, mut yes) }
+        for m in d.markers {
+            if !f.rules.contains(m.at) { continue }
+            for i in seen..to { if !yes[i] && regex.is_match(m.gate, d.shown_line(i)) { yes[i] = true } }
+        }
+        seen = to
+        if seen < n && std.sys.Clock.now() > deadline { out.partial = true; break }
+    }
+    if f.marks { for i in marked { if i < seen { yes[i] = true } } }
+    if f.hide {
+        for i in 0..seen { if !yes[i] { out.lines.push(i) } }
+        return out
+    }
+    // Lines before `reach` are near a picked line above them; `next` is the picked line at or below the current one.
+    let reach: u64 = 0
+    let next: u64 = 0
+    for i in 0..seen {
+        if next < i { next = i }
+        while next < seen && !yes[next] { next += 1 }
+        if yes[i] { reach = i + f.near + 1 }
+        if i < reach || (next < seen && next - i <= f.near) { out.lines.push(i) }
+    }
+    out
+}
+
+/// Notes the lines `from..to` that hold `q`. The text is folded once for all of them.
+priv fn Doc.pick_text(d: Doc, q: Query, from: u64, to: u64, mut yes: Vec<bool>) {
+    let key = q.key()
+    let base = d.starts[from]
+    let hay = d.folded(q, base, d.end_of(to))
+    let line = from
+    let at = next_match(hay, key, q.word, 0)
+    while at < hay.len() {
+        while line + 1 < to && d.starts[line + 1] - base <= at { line += 1 }
+        yes[line] = true
+        // One match is enough for a line.
+        if line + 1 == to { return }
+        at = next_match(hay, key, q.word, d.starts[line + 1] - base)
+    }
+}
+
+/// The place among the picked lines of `line`, or of the next one that is there, or of the last.
+pub fn Kept.index(k: Kept, line: u64) -> u64 {
+    let low: u64 = 0
+    let high = k.lines.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if k.lines[mid] < line { low = mid + 1 } else { high = mid }
+    }
+    if low == k.lines.len() && low > 0 { low - 1 } else { low }
+}
+
+pub fn Kept.has(k: Kept, line: u64) -> bool {
+    let i = k.index(line)
+    i < k.lines.len() && k.lines[i] == line
+}
+
+pub fn Kept.rows(k: Kept, wrap: u64) -> u64 { if wrap > 0 { k.tops[k.lines.len()] } else { k.lines.len() } }
+
+/// The row where the picked line number `i` starts.
+pub fn Kept.top(k: Kept, i: u64, wrap: u64) -> u64 { if wrap > 0 { k.tops[i] } else { i } }
+
+/// Rows `from..to` of the picked lines as HTML, with the matches of `q` marked.
+pub fn Doc.kept_rows(mut d: Doc, from: u64, to: u64, q: Query, wrap: u64) -> Wrapped {
+    let out = Wrapped { rows: [], nums: [], cont: false }
+    d.effort = EFFORT
+    if from >= to { return out }
+    if wrap == 0 {
+        let lx = Lx.Plain
+        for k in from..to {
+            let i = d.kept.lines[k]
+            if k == from || d.kept.lines[k - 1] + 1 != i { lx = d.state_at(i) }
+            let hits: Vec<Hit> = if q.blank() { [] } else { d.hits_on(q, i, 0, MAX_SHOWN) }
+            out.rows.push(d.row(i, mut lx, hits))
+            out.nums.push(i + 1)
+        }
+        return out
+    }
+    let k = d.kept_line_of(from)
+    out.cont = d.kept.tops[k] < from
+    while k < d.kept.lines.len() && d.kept.tops[k] < to {
+        let i = d.kept.lines[k]
+        let top = d.kept.tops[k]
+        let first = d.tops[i] + if from > top { from - top } else { 0 }
+        let last = d.tops[i] + std.num.min(to, d.kept.tops[k + 1]) - top
+        let w = d.rows_between(first, last, q)
+        for r in w.rows { out.rows.push(r.clone()) }
+        for num in w.nums { out.nums.push(num) }
+        k += 1
+    }
+    out
+}
+
+/// Which of the picked lines row `row` belongs to.
+priv fn Doc.kept_line_of(d: Doc, row: u64) -> u64 {
+    let low: u64 = 0
+    let high = d.kept.lines.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if d.kept.tops[mid] <= row { low = mid } else { high = mid }
+    }
+    low
+}
+
+/// As `near`, within the picked lines only.
+pub fn near_kept(d: Doc, q: Query, line: u64, start: u64, back: bool, wrap: u64) -> Near {
+    let out = Near { rev: d.rev.clone(), found: false, around: false, hidden: false, line: 0, start: 0, end: 0, row: 0, at: 0 }
+    let n = d.kept.lines.len()
+    if q.blank() || n == 0 { return out }
+    let first = d.kept.index(line)
+    // Once around, and the first line again for what is on the other side of the place.
+    for step in 0..n + 1 {
+        let k = if back { (first + n - step % n) % n } else { (first + step) % n }
+        let i = d.kept.lines[k]
+        let hits = d.hits_on(q, i, 0, d.line_end(i) - d.starts[i])
+        let found: Option<Hit> = .None
+        for h in hits {
+            // Only at the first step does it matter on which side of the place a match is.
+            let ahead = if step > 0 { true } else if back { i < line || (i == line && h.start < start) } else { i > line || (i == line && h.start >= start) }
+            if ahead && (back || found is .None) { found = .Some(h) }
+        }
+        let .Some(h) = found else { continue }
+        out.found = true
+        out.around = step == n || (if back { i > line } else { i < line })
+        out.line = i
+        out.start = h.start
+        out.end = h.end
+        if wrap == 0 {
+            out.row = k
+            out.at = h.start
+            out.hidden = h.start >= d.shown_line(i).len()
+            return out
+        }
+        let row = d.row_start(i, h.start)
+        out.row = d.kept.tops[k] + row.0
+        out.at = h.start - row.1
+        return out
+    }
+    out
+}

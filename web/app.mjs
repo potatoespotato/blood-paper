@@ -1,6 +1,7 @@
 import { html, effect, render, signal } from './preact.mjs';
 import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
+import { FilterBar, filterOpen, toggleFilter } from './filter.mjs';
 import { Folders } from './folders.mjs';
 import { GoToLine } from './goto.mjs';
 import { Marks } from './marks.mjs';
@@ -41,7 +42,8 @@ function Status() {
   return html`
     <footer class="status">
       ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>
-        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>`}
+        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>
+        <button class="btn" title="Показать только нужные строки (f)" aria-pressed=${String(filterOpen.value)} onClick=${toggleFilter}>фильтр</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
       ${coded && html`<${Marks} /><${Tints} />`}
@@ -50,7 +52,7 @@ function Status() {
 
 const App = () => html`
   <${Top} />
-  <main class="layout"><${Files} /><${View} /><${Toc} /></main>
+  <main class="layout"><${Files} /><div class="stage"><${FilterBar} /><${View} /></div><${Toc} /></main>
   <${Status} />
   ${foldersOpen.value && html`<${Folders} />`}
   ${settingsOpen.value && html`<${Settings} />`}

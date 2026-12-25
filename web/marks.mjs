@@ -7,6 +7,8 @@ const MOST = 1000;
 
 /** The marked lines, from 0, in order. */
 export const marks = signal([]);
+/** Those that the filter leaves in sight. */
+export const marksInSight = signal([]);
 /** Which file they belong to, as the server is asked about it. */
 let file = null;
 let saving = Promise.resolve();
@@ -17,9 +19,20 @@ export async function loadMarks(next) {
   const mine = file;
   // A mark put a moment ago must be there already.
   await saving;
-  const lines = mine ? await ask('/api/marks', next).then((answer) => answer.lines, () => []) : [];
-  if (mine === file) marks.value = lines;
+  take(mine, mine ? await ask('/api/marks', next).catch(() => NONE) : NONE);
 }
+
+const NONE = { lines: [], shown: [] };
+
+function take(mine, answer) {
+  if (mine !== file) return;
+  // The same marks are no news.
+  if (String(answer.lines) !== String(marks.value)) marks.value = answer.lines;
+  marksInSight.value = answer.shown;
+}
+
+/** Resolves once the last change has reached the server. */
+export const marksSaved = () => saving;
 
 /** The lines with `line` added or taken out, in order. */
 export const toggledLine = (lines, line) => (lines.includes(line) ? lines.filter((l) => l !== line) : [...lines, line].sort((a, b) => a - b));
@@ -33,7 +46,7 @@ export function nextMark(lines, from, back) {
 function setMarks(lines) {
   const mine = file;
   marks.value = lines;
-  saving = saving.then(() => post('/api/marks', { lines }, mine)).then(() => '', (error) => `Метки не сохранены: ${error.message}`);
+  saving = saving.then(() => post('/api/marks', { lines }, mine)).then((answer) => { if (marks.value === lines) take(mine, answer); return ''; }, (error) => `Метки не сохранены: ${error.message}`);
   return saving;
 }
 

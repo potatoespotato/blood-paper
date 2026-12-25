@@ -19,6 +19,10 @@ pub struct Marked { pub files: Vec<MarkedFile> }
 @derive(std.Json)
 struct MarkLines { lines: Vec<u64> }
 
+/// `shown` are the marks on lines that the filter leaves in sight.
+@derive(std.Json)
+struct FileMarks { lines: Vec<u64>, shown: Vec<u64> }
+
 /// Text that is not saved marks counts as none.
 pub fn Marked.parse(text: str) -> Marked {
     try { std.json.decode<Marked>(text)? } catch { std.json.Bad { .. } => Marked { files: [] } }

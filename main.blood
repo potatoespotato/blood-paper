@@ -18,10 +18,10 @@ struct Problem { error: str }
 struct Files { root: str, files: Vec<str> }
 
 @derive(std.Json)
-struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64, pretty: bool, pretty_error: str }
+struct Opened { path: str, kind: str, lang: str, rev: str, lines: u64, width: u64, bytes: u64, pattern: str, auto: str, dir: str, rows: u64, at: u64, kept: u64, landed: u64, partial: bool, pretty: bool, pretty_error: str }
 
 @derive(std.Json)
-struct Page { rev: str, from: u64, rows: Vec<str>, nums: Vec<u64>, cont: bool }
+struct Page { rev: str, from: u64, rows: Vec<str>, nums: Vec<u64>, cont: bool, kept: u64 }
 
 @derive(std.Json)
 struct Part { rev: str, part: u64, parts: u64, html: str }
@@ -158,8 +158,8 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 s.root = root.clone()
                 http.Response.json(200, Files { root: root.clone(), files: s.files.clone() })
             } } },
-            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
-            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), tints_of(param(req, "tints"))) },
+            4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req), param(req, "filter"), state) },
+            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), tints_of(param(req, "tints")), param(req, "filter"), state) },
             6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             7 => if !stays_in(param(req, "p")) { refuse(404, "file not found") } else { st.with { mut s => {
                 let q = query_of(req)
@@ -186,7 +186,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             16 => st.with { mut _s => save_visit(req, state) },
             17 => list_dirs(typed_path(param(req, "p"), home)),
             18 => http.Response.bytes(200, std.bytes.of_str(WHO)).with_content_type("text/plain"),
-            19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            19 => st.with { mut s => find(mut s, root, param(req, "p"), query_of(req), number(req, "line"), number(req, "at"), param(req, "back") == "1", cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), param(req, "filter"), state) },
             20 => split_sample(req),
             21 => st.with { mut s => try_rule(mut s, root, param(req, "p"), req, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             22 => st.with { mut s => file_marks(mut s, root, param(req, "p"), req, state, false, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
@@ -221,47 +221,71 @@ priv fn asset(web: str, name: str) -> http.Response needs { std.sys.Fs } {
     http.Response.bytes(200, std.bytes.of_str(text)).with_content_type(mime_of(name)).with_header("Content-Security-Policy", CSP)
 }
 
-priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
+/// Picks the lines for the `filter` of a request in a document that is wrapped already. False when there is none.
+priv fn narrow(mut d: Doc, filter: str, wrap: u64, state: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(f) = filter_of(filter) else { return false }
+    let marked: Vec<u64> = if f.marks { read_marks(state).lines(d) } else { [] }
+    d.keep(if f.marks { "$filter ${std.json.encode(marked)}" } else { filter }, f, marked, wrap)
+    true
+}
+
+priv fn open_info(mut s: State, root: str, path: str, line: u64, wrap: u64, rules: Rules, source: bool, filter: str, state: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     if kind_of(path) == "image" {
         let rev = rev_of(root, path, rules)
         if rev.len() == 0 { return refuse(404, "file not found") }
-        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0, pretty: false, pretty_error: "" })
+        return http.Response.json(200, Opened { path: path.clone(), kind: "image", lang: "", rev, lines: 0, width: 0, bytes: 0, pattern: "", auto: "", dir: "", rows: 0, at: 0, kept: 0, landed: 0, partial: false, pretty: false, pretty_error: "" })
     }
     try { open_doc(mut s.docs, root, path, rules, source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 { s.docs[last].wrap_to(wrap) }
+    let narrowed = narrow(mut s.docs[last], filter, wrap, state)
     let d = s.docs[last]
     let first = std.num.min(line, d.lines() - 1)
+    let rows = if wrap > 0 { d.tops[d.lines()] } else { d.lines() }
+    let at = if wrap > 0 { d.tops[first] } else { first }
+    if narrowed {
+        let k = d.kept.index(first)
+        rows = d.kept.rows(wrap)
+        at = if rows > 0 { d.kept.top(k, wrap) } else { 0 }
+        first = if rows > 0 { d.kept.lines[k] } else { 0 }
+    }
     let dir = std.path.parent(inside(root, path) ?? "") ?? "/"
     http.Response.json(200, Opened {
         path: path.clone(), kind: kind_of(path), lang: d.lang.id.clone(), rev: d.rev.clone(),
         lines: d.lines(), width: d.width, bytes: d.text.len(), pattern: pattern_of(path), auto: lang_of(path).id, dir,
-        rows: if wrap > 0 { d.tops[d.lines()] } else { d.lines() }, at: if wrap > 0 { d.tops[first] } else { first },
+        rows, at, landed: first, kept: if narrowed { d.kept.lines.len() } else { d.lines() }, partial: narrowed && d.kept.partial,
         pretty: d.pretty, pretty_error: d.pretty_error.clone(),
     })
 }
 
 /// The match next to byte `at` of line `line`.
-priv fn find(mut s: State, root: str, path: str, q: Query, line: u64, at: u64, back: bool, wrap: u64, rules: Rules) -> http.Response needs { std.sys.Fs } {
+priv fn find(mut s: State, root: str, path: str, q: Query, line: u64, at: u64, back: bool, wrap: u64, rules: Rules, filter: str, state: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     if wrap > 0 { s.docs[last].wrap_to(wrap) }
+    if narrow(mut s.docs[last], filter, wrap, state) { return http.Response.json(200, near_kept(s.docs[last], q, line, at, back, wrap)) }
     http.Response.json(200, near(s.docs[last], q, line, at, back, wrap))
 }
 
 /// Lines, or rows with `wrap`, as HTML; the matches of `q` are marked, and `tints` have their colors.
-priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules, tints: Vec<str>) -> http.Response needs { std.sys.Fs } {
+priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules, tints: Vec<str>, filter: str, state: str) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     s.docs[last].tints = tints.clone()
     // A search shows the same document without them.
     defer s.docs[last].tints = []
+    if wrap > 0 { s.docs[last].wrap_to(wrap) }
+    if narrow(mut s.docs[last], filter, wrap, state) {
+        let total = s.docs[last].kept.rows(wrap)
+        let start = std.num.min(from, total)
+        let w = s.docs[last].kept_rows(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start), q, wrap)
+        return http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows: w.rows, nums: w.nums, cont: w.cont, kept: s.docs[last].kept.lines.len() })
+    }
     if wrap > 0 {
-        s.docs[last].wrap_to(wrap)
         let total = s.docs[last].tops[s.docs[last].lines()]
         let start = std.num.min(from, total)
         let w = s.docs[last].wrapped(start, start + std.num.min(std.num.min(count, MAX_COUNT), total - start), q)
-        return http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows: w.rows, nums: w.nums, cont: w.cont })
+        return http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows: w.rows, nums: w.nums, cont: w.cont, kept: s.docs[last].lines() })
     }
     let lines = s.docs[last].lines()
     let start = std.num.min(from, lines)
@@ -269,7 +293,7 @@ priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u6
     let hits: Vec<Vec<Hit>> = []
     if !q.blank() { for i in start..end { hits.push(s.docs[last].hits_on(q, i, 0, MAX_SHOWN)) } }
     let rows: Vec<str> = if end > start { s.docs[last].html(start, end, hits) } else { [] }
-    http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows, nums: [], cont: false })
+    http.Response.json(200, Page { rev: s.docs[last].rev.clone(), from: start, rows, nums: [], cont: false, kept: lines })
 }
 
 priv fn part(mut s: State, root: str, path: str, n: u64, rules: Rules, source: bool) -> http.Response needs { std.sys.Fs } {
@@ -314,7 +338,7 @@ priv fn try_rule(mut s: State, root: str, path: str, req: http.Request, rules: R
 }
 
 /// The marked lines of a file; with `save` they are first replaced by those in the body.
-priv fn file_marks(mut s: State, root: str, path: str, req: http.Request, state: str, save: bool, rules: Rules) -> http.Response needs { std.sys.Fs } {
+priv fn file_marks(mut s: State, root: str, path: str, req: http.Request, state: str, save: bool, rules: Rules) -> http.Response needs { std.sys.Fs, std.sys.Clock } {
     try { open_doc(mut s.docs, root, path, rules, as_source(req))? } catch { e => return why(e) }
     let last = s.docs.len() - 1
     let m = read_marks(state)
@@ -324,7 +348,10 @@ priv fn file_marks(mut s: State, root: str, path: str, req: http.Request, state:
         let saved = write_whole(marks_file(state), std.bytes.of_str(std.json.encode(m)))
         if saved.status != 200 { return saved }
     }
-    http.Response.json(200, MarkLines { lines: m.lines(s.docs[last]) })
+    let lines = m.lines(s.docs[last])
+    let in_sight = lines.clone()
+    if narrow(mut s.docs[last], param(req, "filter"), 0, state) { in_sight.retain({ l => s.docs[last].kept.has(l) }) }
+    http.Response.json(200, FileMarks { lines, shown: in_sight })
 }
 
 /// The file itself. Everything but images is plain text, and nothing in it may run.

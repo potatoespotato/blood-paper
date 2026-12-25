@@ -3,7 +3,7 @@
 const MAX_COUNT = 999_999_999;
 /** Keys that only go with others: Shift on the way to G must not drop the count. */
 const HELD = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
-const PLAIN = { j: 'down', k: 'up', n: 'next', c: 'tint', m: 'mark' };
+const PLAIN = { j: 'down', k: 'up', n: 'next', c: 'tint', m: 'mark', f: 'filter' };
 const SHIFTED = { g: 'end', n: 'previous', c: 'untint' };
 const WITH_CTRL = { d: 'halfDown', u: 'halfUp' };
 

@@ -1,0 +1,108 @@
+namespace paper
+
+const LOG: str = "a INFO\nb ERROR id=1\n  at x\nc info\nd WARN id=2\ne id=1\nf"
+
+fn picked(d: Doc, json: str, marked: Vec<u64>) -> Vec<u64> needs { std.sys.Clock } {
+    let doc = d.clone()
+    let .Some(f) = filter_of(json) else { return [999] }
+    doc.keep(json, f, marked, 0)
+    doc.kept.lines.clone()
+}
+
+fn narrowed(text: str, json: str, wrap: u64) -> Doc needs { std.sys.Clock } {
+    let d = Doc.new("a.log", "1", lang_of("a.log"), [], text.clone())
+    if wrap > 0 { d.wrap_to(wrap) }
+    if filter_of(json) is .Some(f) { d.keep(json, f, [], wrap) }
+    d
+}
+
+test "a line stays when any condition holds" {
+    provide { std.sys.Host } {
+        let d = Doc.new("a.log", "1", lang_of("a.log"), [], LOG.clone())
+        d.rules = marks("[{\"on\":false,\"blocks\":[]},{\"blocks\":[{\"kind\":\"words\",\"text\":\"ERROR WARN\",\"color\":\"bad\"}]}]")
+        assert picked(d, "{\"q\":\"info\"}", []) == [0, 3] && picked(d, "{\"q\":\"info\",\"case\":true}", []) == [3]
+        assert picked(d, "{\"q\":\"i\",\"word\":true}", []).len() == 0
+        assert picked(d, "{\"rules\":[1]}", []) == [1, 4] && picked(d, "{\"rules\":[0,7]}", []).len() == 0
+        assert picked(d, "{\"tints\":[\"\",\"id=1\"]}", []) == [1, 5]
+        assert picked(d, "{\"marks\":true}", [2, 6, 50]) == [2, 6]
+        assert picked(d, "{\"q\":\"info\",\"rules\":[1],\"tints\":[\"id=1\"],\"marks\":true}", [2]) == [0, 1, 2, 3, 4, 5]
+    }
+}
+
+test "lines around come along once, and hiding turns the choice over" {
+    provide { std.sys.Host } {
+        let d = Doc.new("a.log", "1", lang_of("a.log"), [], LOG.clone())
+        assert picked(d, "{\"q\":\"ERROR\",\"near\":1}", []) == [0, 1, 2]
+        assert picked(d, "{\"q\":\"id=\",\"near\":1}", []) == [0, 1, 2, 3, 4, 5, 6]
+        assert picked(d, "{\"q\":\"f\",\"word\":true,\"near\":2}", []) == [4, 5, 6]
+        assert picked(d, "{\"q\":\"id=\",\"hide\":true,\"near\":5}", []) == [0, 2, 3, 6]
+    }
+}
+
+test "a filter that asks for nothing is none" {
+    for json in ["", "x", "[]", "{}", "{\"q\":\" \"}", "{\"near\":5,\"hide\":true}", "{\"rules\":3,\"tints\":[\"\"],\"marks\":1}"] { assert filter_of(json) is .None }
+}
+
+test "picked lines are found in long texts, whatever block they are in" {
+    provide { std.sys.Host } {
+        let text = ""
+        for i in 0..60_000 {
+            text.push("line $i of a text that takes more than one block")
+            text.push(if i % 20_000 == 7 { " HIT HIT\n" } else { "\n" })
+        }
+        assert picked(Doc.new("a.log", "1", lang_of("a.log"), [], text), "{\"q\":\"hit\"}", []) == [7, 20_007, 40_007]
+    }
+}
+
+test "rows have the numbers of their lines" {
+    provide { std.sys.Host } {
+        let d = narrowed(LOG, "{\"q\":\"id=\"}", 0)
+        let w = d.kept_rows(1, 3, Query { needle: "id", case_sensitive: true, word: false }, 0)
+        assert w.nums == [5, 6] && !w.cont && w.rows[1].contains("<mark>id</mark>")
+        assert d.kept.rows(0) == 3 && d.kept.index(0) == 0 && d.kept.index(2) == 1 && d.kept.index(99) == 2
+        assert d.kept.has(4) && !d.kept.has(3)
+    }
+}
+
+test "rows of wrapped lines are those of the whole text" {
+    provide { std.sys.Host } {
+        let text = "short id\nskip skip skip skip skip skip\nxxxxxxxxxxxxxxxxxxx id yyyyyyyyyyyyyyyyyyy id zzz\nid"
+        let d = narrowed(text, "{\"q\":\"id\"}", 20)
+        let total = d.kept.rows(20)
+        let all = d.kept_rows(0, total, Query.none(), 20)
+        assert all.rows.len() == total && all.nums[0] == 1 && all.nums[1] == 3 && all.nums[total - 1] == 4
+        // Any page is the same part of the whole.
+        for from in 0..total {
+            let part = d.kept_rows(from, total, Query.none(), 20)
+            assert part.rows.len() == total - from
+            for i in from..total { assert part.rows[i - from] == all.rows[i] && part.nums[i - from] == all.nums[i] }
+            assert part.cont == (from > 0 && all.nums[from] == all.nums[from - 1])
+        }
+    }
+}
+
+test "a line inside a long string keeps its color" {
+    let d = Doc.new("a.py", "1", lang_of("a.py"), [], "x = \"\"\"\nif one\n\"\"\"\nif two")
+    if filter_of("{\"q\":\"if\"}") is .Some(f) { provide { std.sys.Host } { d.keep("k", f, [], 0) } }
+    let w = d.kept_rows(0, 2, Query.none(), 0)
+    assert w.rows[0] == "<span class=\"t-string\">if one</span>" && w.rows[1].contains("t-keyword-control\">if</span>")
+}
+
+test "steps through matches stay within the picked lines" {
+    provide { std.sys.Host } {
+        let q = Query { needle: "id", case_sensitive: true, word: false }
+        let d = narrowed("id ERROR id\nid\nERROR\nid ERROR", "{\"q\":\"ERROR\"}", 0)
+        let a = near_kept(d, q, 0, 0, false, 0)
+        let b = near_kept(d, q, 0, a.end, false, 0)
+        let c = near_kept(d, q, 0, b.end, false, 0)
+        assert a.line == 0 && a.start == 0 && b.line == 0 && b.start == 9
+        assert c.line == 3 && c.row == 2 && !c.around
+        let again = near_kept(d, q, 3, c.end, false, 0)
+        assert again.line == 0 && again.start == 0 && again.around
+        let back = near_kept(d, q, 0, 0, true, 0)
+        assert back.line == 3 && back.around && near_kept(d, q, 3, 0, true, 0).start == 9
+        // From a line that is out of sight.
+        assert near_kept(d, q, 1, 0, false, 0).line == 3
+        assert !near_kept(d, Query { needle: "zzz", case_sensitive: true, word: false }, 0, 0, false, 0).found
+    }
+}

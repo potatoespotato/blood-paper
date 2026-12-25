@@ -43,6 +43,8 @@ pub struct Doc {
     pub markers: Vec<Marker>,
     /// Texts colored for the current answer only; an empty one leaves its color unused.
     pub tints: Vec<str>,
+    /// The lines picked by the last filter, see filter.blood.
+    pub kept: Kept,
     /// How many bytes the slow searches of rules may still read for the current answer.
     pub effort: u64,
 }
@@ -61,7 +63,7 @@ pub fn Doc.new(path: str, rev: str, move lang: Lang, own: Vec<OwnWord>, move tex
     }
     if n == 0 { starts.push(1) }
     let first = lx_start(lang)
-    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [], rules: [], markers: [], tints: [], effort: EFFORT }
+    Doc { path: path.clone(), rev: rev.clone(), lang: move lang, own: own.clone(), grammar: [], text: move text, source: false, alike: true, pretty: false, pretty_error: "", starts, width: std.num.min(width, MAX_SHOWN), marks: [first], parts: [], wrap: 0, tops: [], long: [], rules: [], markers: [], tints: [], kept: Kept.none(), effort: EFFORT }
 }
 
 /// The document as shown, or as in the file when `source`. Text that would pass `limit` bytes stays as it is.

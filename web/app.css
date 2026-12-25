@@ -318,3 +318,15 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .vlist .ln { cursor: pointer; }
 .vlist .ln:hover { color: var(--text); }
 .row.marked .ln { color: var(--bg-card); background: var(--accent-1); font-weight: 600; }
+.row.gap { border-top: 1px dashed var(--border-strong); }
+
+/* the filter of lines */
+.stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.stage > .view { min-height: 0; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; background: var(--bg-elevated); border-bottom: 1.5px solid var(--border); }
+.filter-bar .input { width: min(30ch, 40vw); }
+.filter-count { margin-left: auto; color: var(--text-mid); }
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu-list { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; max-height: 50vh; overflow: auto; padding: 8px 12px; white-space: nowrap; background: var(--bg-elevated); border: 1.5px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--shadow); }
+.menu-list label { cursor: pointer; }
