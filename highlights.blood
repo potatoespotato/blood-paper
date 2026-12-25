@@ -230,8 +230,36 @@ pub fn mark_line(markers: Vec<Marker>, text: str, mut tokens: Vec<Token>, mut ef
 
 /// `text` is line text from its start; only what an unwrapped line shows is searched, so both views look the same.
 pub fn Doc.apply_rules(mut d: Doc, text: str, mut tokens: Vec<Token>) {
-    if d.markers.len() == 0 || text.len() == 0 { return }
-    mark_line(d.markers, shown(text), mut tokens, mut d.effort)
+    if (d.markers.len() == 0 && d.tints.len() == 0) || text.len() == 0 { return }
+    let seen = shown(text)
+    mark_line(d.markers, seen, mut tokens, mut d.effort)
+    for i in 0..d.tints.len() { tint_line(seen, d.tints[i], i, mut tokens) }
+}
+
+/// How many texts may have a color at the same time; `TINTS` in web/tints.mjs.
+const MAX_TINTS: u64 = 6
+
+/// Gives every place of `what` the class of color `slot`, over the rules.
+priv fn tint_line(text: str, what: str, slot: u64, mut tokens: Vec<Token>) {
+    if what.len() == 0 { return }
+    let paints: Vec<Paint> = []
+    let at: u64 = 0
+    loop {
+        let found = text.find_from(what, at) ?? break
+        at = found + what.len()
+        paints.push(Paint { start: found, end: at, name: "tint-$slot" })
+    }
+    if paints.len() > 0 { tokens = laid_over(tokens, paints) }
+}
+
+/// Reads the texts to color from a request: `["user_id=42", ""]`. Anything else is none.
+pub fn tints_of(json: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let all: std.json.Value = try { std.json.decode_value_bytes(std.bytes.of_str(json), 4)? } catch { std.json.Bad { .. } => .Null }
+    if all is .List { items } {
+        for i in 0..std.num.min(items.len(), MAX_TINTS) { out.push(items[i].as_str() ?? "") }
+    }
+    out
 }
 
 /// A block as the editor gets it.

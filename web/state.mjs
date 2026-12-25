@@ -15,7 +15,7 @@ export const files = signal([]);
 
 /**
  * Where the tab is: `root` the folder, `p` a file in it, `l` a line to mark, `code` to see the source of a page; or `q` a search with `case`, `word`
- * and `p` for one file only. `source` asks for the text of `p` as it is in the file, not laid out. `line` and `top` are how far it was scrolled when the user left.
+ * and `p` for one file only. `source` asks for the text of `p` as it is in the file, not laid out, `filter` for some of its lines, see filter.mjs. `line` and `top` are how far it was scrolled when the user left.
  */
 export const place = signal({});
 /** What is on screen: { path, info, coded } for a file, { found, query } for search results, {} for neither. */
@@ -49,15 +49,15 @@ export function remember() {
 export const ask = (path, params) => api(path, { root: root.value, ...params });
 export const rawUrl = (path) => `/raw?${new URLSearchParams({ root: root.value, p: path })}`;
 
-const PLACE = ['root', 'p', 'l', 'code', 'q', 'case', 'word', 'source'];
+const PLACE = ['root', 'p', 'l', 'code', 'q', 'case', 'word', 'source', 'filter'];
 const samePlace = (a, b) => PLACE.every((key) => a[key] === b[key]);
 
-/** Goes to a place, in the open folder unless it names another. */
-export function go(to) {
+/** Goes to a place, in the open folder unless it names another. With `instead`, going back skips the present one. */
+export function go(to, instead = false) {
   const next = { root: root.value, ...to };
   if (samePlace(next, place.value)) return;
-  remember();
-  history.pushState(next, '');
+  if (instead) history.replaceState(next, '');
+  else { remember(); history.pushState(next, ''); }
   place.value = next;
 }
 

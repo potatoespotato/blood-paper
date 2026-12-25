@@ -1,0 +1,73 @@
+/// Lines the user has marked, by file. They live beside the state and not in it: that file is written at every scroll.
+namespace paper
+
+const MAX_MARKED_FILES: u64 = 200
+const MAX_MARKS: u64 = 1000
+
+/// A marked line, from 0, and what its text was.
+@derive(Copy, std.Json)
+pub struct LineMark { pub line: u64, pub print: u64 }
+
+/// `source`: the lines are those of the file as it is, not laid out.
+@derive(std.Json)
+pub struct MarkedFile { pub path: str, pub source: bool, pub marks: Vec<LineMark> }
+
+/// The file marked last comes first.
+@derive(std.Json)
+pub struct Marked { pub files: Vec<MarkedFile> }
+
+@derive(std.Json)
+struct MarkLines { lines: Vec<u64> }
+
+/// `shown` are the marks on lines that the filter leaves in sight.
+@derive(std.Json)
+struct FileMarks { lines: Vec<u64>, shown: Vec<u64> }
+
+/// Text that is not saved marks counts as none.
+pub fn Marked.parse(text: str) -> Marked {
+    try { std.json.decode<Marked>(text)? } catch { std.json.Bad { .. } => Marked { files: [] } }
+}
+
+priv fn Doc.print_of(d: Doc, line: u64) -> u64 { std.hash.fnv1a(std.bytes.of_str(d.shown_line(line))) }
+
+/// Whether a mark still stands on the text it was put on.
+priv fn Doc.holds(d: Doc, m: LineMark) -> bool { m.line < d.lines() && d.print_of(m.line) == m.print }
+
+/// The view of a file that marks belong to: the one laid out has other lines.
+priv fn Doc.marks_source(d: Doc) -> bool { d.source && !d.alike }
+
+/// The marked lines of a document, in order. Those whose text has changed are not among them.
+pub fn Marked.lines(m: Marked, d: Doc) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for f in m.files {
+        if f.path != d.path || f.source != d.marks_source() { continue }
+        for k in f.marks { if d.holds(k) { out.push(k.line) } }
+    }
+    out.sort()
+    out
+}
+
+/// Replaces the marks of a document. Marks out of sight, on text that has changed, stay: the text may come back.
+pub fn Marked.put(mut m: Marked, d: Doc, lines: Vec<u64>) {
+    let marks: Vec<LineMark> = []
+    for l in lines { if l < d.lines() && marks.len() < MAX_MARKS { marks.push(LineMark { line: l, print: d.print_of(l) }) } }
+    let others: Vec<MarkedFile> = []
+    for f in m.files {
+        if f.path != d.path || f.source != d.marks_source() { others.push(f.clone()); continue }
+        for k in f.marks { if !d.holds(k) && marks.len() < MAX_MARKS { marks.push(k) } }
+    }
+    m.files = []
+    if marks.len() > 0 { m.files.push(MarkedFile { path: d.path.clone(), source: d.marks_source(), marks }) }
+    for f in others { if m.files.len() < MAX_MARKED_FILES { m.files.push(f.clone()) } }
+}
+
+priv fn marks_file(state: str) -> str { std.path.join(std.path.parent(state) ?? "/", "marks.json") }
+
+priv fn read_marks(state: str) -> Marked needs { std.sys.Fs } { Marked.parse(std.sys.Fs.read_text(marks_file(state)) ?? "") }
+
+/// The numbers in the body `{"lines": [3, 7]}` of a request.
+priv fn lines_in(req: http.Request) -> Option<Vec<u64>> {
+    if !(req.header("Content-Type") ?? "").starts_with("application/json") { return .None }
+    let text = std.bytes.to_str(req.body_bytes()) ?? ""
+    try { .Some(std.json.decode<MarkLines>(text)?.lines) } catch { std.json.Bad { .. } => .None }
+}

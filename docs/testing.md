@@ -17,6 +17,9 @@ node --test web/route.test.mjs   # один файл фронта
 | Свои слова | `words_tests.blood` |
 | Части строки лога | `log_tests.blood` |
 | Правила подсветки, блоки из образца | `highlights_tests.blood`, `web/rules.test.mjs` |
+| Цвет по выделению | `highlights_tests.blood`, `web/tints.test.mjs` |
+| Метки строк | `marks_tests.blood`, `web/marks.test.mjs` |
+| Фильтр строк | `filter_tests.blood`, `web/filter.test.mjs` |
 | Перенос | `wrap_tests.blood` |
 | Поиск, путь вне папки, `Host` | `search_tests.blood` |
 | Объявления вокруг совпадения | `scope_tests.blood` |

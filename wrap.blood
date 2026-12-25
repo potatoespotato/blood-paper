@@ -97,10 +97,15 @@ pub fn Doc.line_of(d: Doc, row: u64) -> u64 {
 
 /// Rows `from..to` of the document wrapped by `wrap_to`, with the matches of `q` marked.
 pub fn Doc.wrapped(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
+    d.effort = EFFORT
+    d.rows_between(from, to, q)
+}
+
+/// `wrapped` as a part of an answer: slow searches go on within what is left for them.
+pub fn Doc.rows_between(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
     let out = Wrapped { rows: [], nums: [], cont: false }
     if from >= to { return out }
     d.prepare()
-    d.effort = EFFORT
     let i = d.line_of(from)
     out.cont = d.tops[i] < from
     let lx = d.state_at(i)

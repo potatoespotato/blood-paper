@@ -1,0 +1,45 @@
+namespace paper
+
+fn log_doc(text: str) -> Doc { Doc.new("/r/a.log", "1", lang_of("a.log"), [], text.clone()) }
+
+test "marks come back in order, and only on the text they were put on" {
+    let m = Marked.parse("")
+    let d = log_doc("a\nb\nc\nd")
+    m.put(d, [2, 0, 9])
+    let back = Marked.parse(std.json.encode(m))
+    assert back.lines(d) == [0, 2]
+    // More text at the end changes nothing; another text on the line hides its mark.
+    assert back.lines(log_doc("a\nb\nc\nd\ne")) == [0, 2] && back.lines(log_doc("a\nb\nX\nd")) == [0]
+}
+
+test "a mark that is out of sight is not lost" {
+    let m = Marked.parse("")
+    m.put(log_doc("a\nb\nc"), [0, 2])
+    m.put(log_doc("a\nb\nX"), [1])
+    assert m.lines(log_doc("a\nb\nc")) == [1, 2]
+}
+
+test "files have marks of their own, the text laid out too" {
+    let m = Marked.parse("")
+    let d = log_doc("a\nb")
+    m.put(d, [1])
+    let raw = log_doc("a\nb")
+    raw.source = true
+    assert m.lines(raw) == [1]
+    raw.alike = false
+    assert m.lines(raw).len() == 0
+    m.put(d, [])
+    assert m.files.len() == 0
+}
+
+test "only so many marks and files are kept, and a broken file has none" {
+    let m = Marked.parse("{\"files\":7}")
+    assert m.files.len() == 0
+    let d = log_doc("x\n".repeat(1500))
+    let all: Vec<u64> = []
+    for i in 0..1500 { all.push(i) }
+    m.put(d, all)
+    assert m.files[0].marks.len() == 1000
+    for i in 0..250 { let o = log_doc("x"); o.path = "/r/$i"; m.put(o, [0]) }
+    assert m.files.len() == 200 && m.files[0].path == "/r/249"
+}

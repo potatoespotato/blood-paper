@@ -17,7 +17,7 @@ pub fn Query.none() -> Query { Query { needle: "", case_sensitive: true, word: f
 pub fn Query.blank(q: Query) -> bool { q.needle.trim().len() == 0 }
 
 /// What to look for in a text from `folded`.
-priv fn Query.key(q: Query) -> std.bytes.Bytes {
+pub fn Query.key(q: Query) -> std.bytes.Bytes {
     let key = std.bytes.Bytes.new()
     key.push_str(q.needle)
     if !q.case_sensitive { fold(mut key) }
@@ -25,7 +25,7 @@ priv fn Query.key(q: Query) -> std.bytes.Bytes {
 }
 
 /// Bytes `from..to` of the text, ready to be searched.
-priv fn Doc.folded(d: Doc, q: Query, from: u64, to: u64) -> std.bytes.Bytes {
+pub fn Doc.folded(d: Doc, q: Query, from: u64, to: u64) -> std.bytes.Bytes {
     let out = std.bytes.Bytes.with_capacity(to - from)
     out.push_str(d.text[from..to])
     if !q.case_sensitive { fold(mut out) }
@@ -33,7 +33,7 @@ priv fn Doc.folded(d: Doc, q: Query, from: u64, to: u64) -> std.bytes.Bytes {
 }
 
 /// Where the text of lines before `i` ends.
-priv fn Doc.end_of(d: Doc, i: u64) -> u64 { std.num.min(d.starts[i], d.text.len()) }
+pub fn Doc.end_of(d: Doc, i: u64) -> u64 { std.num.min(d.starts[i], d.text.len()) }
 
 /// The first match at byte `start` of line `line` or after it, as an offset into the text.
 priv fn first_from(d: Doc, q: Query, line: u64, start: u64) -> Option<u64> {
@@ -100,7 +100,7 @@ pub fn near(d: Doc, q: Query, line: u64, start: u64, back: bool, wrap: u64) -> N
 }
 
 /// Which row of line `i` shows its byte `at`, and where that row starts.
-priv fn Doc.row_start(d: Doc, i: u64, at: u64) -> (u64, u64) {
+pub fn Doc.row_start(d: Doc, i: u64, at: u64) -> (u64, u64) {
     for l in d.long { if l.line == i { return last_cut(l.cuts, at) } }
     let cuts: Vec<u64> = []
     let _ = breaks(d.line(i), d.wrap, mut cuts)

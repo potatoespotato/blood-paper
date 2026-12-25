@@ -5,7 +5,10 @@ import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
 import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
-import { VirtualList } from './vlist.mjs';
+import { VirtualList, copiedText } from './vlist.mjs';
+import { startFilter, toggleFilter, usesMarks } from './filter.mjs';
+import { loadMarks, marks, marksInSight, marksSaved, nextMark, toggleMark } from './marks.mjs';
+import { clearTints, tints, tintParam, toggleTint } from './tints.mjs';
 
 const REMEMBER_MS = 300;
 const SETTLE_FRAMES = 10;
@@ -77,6 +80,7 @@ async function navigate(at) {
 const asParams = (query) => query && { q: query.q, ...(query.case && { case: 1 }), ...(query.word && { word: 1 }) };
 
 const asSource = (source) => source && { source: 1 };
+const asFilter = (filter) => filter && { filter };
 
 async function showSearch(at, mine) {
   const { q, p, source } = at;
@@ -91,16 +95,18 @@ async function showSearch(at, mine) {
 }
 
 /** What a file is; `at` in the answer is the row where `line` starts. */
-async function openInfo(path, line, source) {
+async function openInfo(path, line, source, filter) {
   const { wrap } = prefs.value;
-  return { ...await ask('/api/open', { p: path, line, wrap, ...asSource(source) }), line, wrap, source: Boolean(source) };
+  return { ...await ask('/api/open', { p: path, line, wrap, ...asSource(source), ...asFilter(filter) }), line, wrap, source: Boolean(source), filter };
 }
 
-async function showFile({ p: path, l: mark = -1, code, source, line, top }, mine) {
-  const info = await openInfo(path, line ?? Math.max(mark, 0), source);
+async function showFile({ p: path, l: mark = -1, code, source, filter, line, top }, mine) {
+  const info = await openInfo(path, line ?? Math.max(mark, 0), source, filter);
   if (mine !== turn) return;
   // Markdown opens as a page; its source is only shown when a search result leads to a line of it.
   const coded = info.kind !== 'image' && (mark >= 0 || (info.kind === 'html' ? Boolean(code) : !isSheet(info)));
+  await loadMarks(coded ? { p: path, ...asSource(source), ...asFilter(filter) } : null);
+  if (mine !== turn) return;
   shown.value = { path, info, coded };
   // The headings of the last text stay until the new ones are known, or the page would jump twice.
   if (info.kind !== 'markdown' || coded) toc.value = null;
@@ -130,16 +136,19 @@ function showPage(info) {
 }
 
 function showCode(info, row, mark = -1, exact = true) {
+  if (info.filter && !info.kept) { status.value = ''; put({ note: 'Нет подходящих строк.' }); return; }
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
-    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asParams(sought) }),
+    onNumber: markLine,
+    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asFilter(info.filter), ...asParams(sought), ...tintParam() }),
     onStale: () => reload(),
     onMove: (at) => {
       if (remark && Math.abs((list?.topRow ?? Infinity) - remark.row) > 1) remark = null;
       status.value = `${remark ? `${remark.text} · ` : ''}строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`;
     },
   });
+  list.setMarks(marks.value);
   if (row > 0 || mark >= 0) list.goTo(row, Math.min(mark, info.lines - 1), !exact);
   list.el.focus({ preventScroll: true });
 }
@@ -174,7 +183,10 @@ export async function reload() {
   const mine = ++turn;
   const { top } = scroll();
   try {
-    const info = await openInfo(path, list?.topLine ?? 0, before.source);
+    const info = await openInfo(path, list?.topLine ?? lineBefore, before.source, before.filter);
+    if (mine !== turn) return;
+    // The text under a mark may be another one now.
+    if (coded) await loadMarks({ p: path, ...asSource(before.source), ...asFilter(before.filter) });
     if (mine !== turn) return;
     shown.value = { path, info, coded };
     await draw(mine, { top, row: info.at });
@@ -218,7 +230,7 @@ export async function stepMatch(back) {
   const { path, info } = shown.value;
   stepping = true;
   try {
-    const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...asSource(info.source), ...(back && { back: 1 }) });
+    const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...asSource(info.source), ...asFilter(info.filter), ...(back && { back: 1 }) });
     if (mine !== turn || !await caughtUp(found.rev)) return;
     markMatches(query);
     if (!found.found) { say('Ничего не найдено'); return; }
@@ -237,12 +249,13 @@ export async function stepMatch(back) {
 export async function goToLine(number) {
   if (!list) return;
   const mine = turn;
-  const { path, info: { source } } = shown.value;
+  const { path, info: { source, filter } } = shown.value;
   try {
-    const info = await openInfo(path, number - 1, source);
+    const info = await openInfo(path, number - 1, source, filter);
     if (mine !== turn || !await caughtUp(info.rev)) return;
     match = remark = null;
-    list.goTo(info.at, Math.min(number, info.lines) - 1);
+    list.goTo(info.at, info.landed);
+    if (filter && info.landed !== Math.min(number, info.lines) - 1) say(`строка ${number.toLocaleString('ru')} скрыта фильтром`);
   } catch (error) {
     if (mine === turn) status.value = error.message;
   }
@@ -279,6 +292,50 @@ function scrollToEnd() {
   down();
 }
 
+/** The line that was on top before a filter left nothing to see. */
+let lineBefore = 0;
+
+/** Leaves only the lines of `filter` on screen, or shows all of them again for ''. The line on top stays, or the next one that is left. */
+function setFilter(filter) {
+  if (list) lineBefore = list.topLine;
+  const { filter: before, l, top, ...at } = place.value;
+  // A mark from a search result would pull the text back to it.
+  const code = l !== undefined && isSheet(shown.value.info) ? { l } : {};
+  go({ ...at, ...code, line: lineBefore, ...asFilter(filter) }, Boolean(before && filter));
+}
+
+/** Marks a line of the code on screen, or takes its mark away. */
+async function markLine(line) {
+  const problem = await toggleMark(line);
+  if (problem && list) say(problem);
+}
+
+/** Marks the line of the selection, or else the one gone to last. */
+function markHere() {
+  const selection = getSelection();
+  const line = selection.isCollapsed ? undefined : list.lineAt(selection.getRangeAt(0).startContainer);
+  if (line !== undefined) markLine(line);
+  else if (list.target >= 0) markLine(list.target);
+  else say('Выделите текст в строке или щёлкните по её номеру');
+}
+
+/** Goes to the next marked line, or to the one before, and from the last to the first. */
+export function stepMark(back) {
+  if (!list) return;
+  const lines = marksInSight.value;
+  const from = lines.includes(list.target) ? list.target : list.topLine + (back ? 0 : -1);
+  const line = nextMark(lines, from, back);
+  if (line === undefined) say(marks.value.length ? 'Все метки скрыты фильтром' : 'В файле нет меток');
+  else goToLine(line + 1);
+}
+
+/** Gives all places of the selected text a color, or takes it away. */
+function tintSelection() {
+  const text = copiedText(getSelection()) ?? getSelection().toString();
+  const problem = toggleTint(text);
+  if (problem) say(problem);
+}
+
 /** What a motion from motions.mjs does with the text on screen; null when the key is to be left to the browser. */
 export function motionAct({ name, count }) {
   const times = count || 1;
@@ -296,6 +353,10 @@ export function motionAct({ name, count }) {
     case 'find': return list && (() => focusSearch(true));
     case 'next': return list && (() => stepMatch(false));
     case 'previous': return list && (() => stepMatch(true));
+    case 'tint': return list && tintSelection;
+    case 'untint': return list && clearTints;
+    case 'mark': return list && markHere;
+    case 'filter': return shown.value.coded ? toggleFilter : null;
     default: return null;
   }
 }
@@ -322,6 +383,12 @@ export function start() {
     const { topRow, topLine } = list;
     showCode({ ...shown.value.info, line: topLine }, topRow);
   });
+  startFilter(setFilter);
+  onChange(() => marks.value, () => {
+    list?.setMarks(marks.value);
+    if (usesMarks(shown.value.info?.filter)) marksSaved().then(reload);
+  });
+  onChange(() => tints.value, () => list?.refresh());
   onChange(() => prefs.value.wrap, () => { if (list) reload(); });
   onChange(() => rulesSaved.value, () => { if (shown.value.query) navigate({ ...place.value, ...scroll() }); else reload(); });
 

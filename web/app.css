@@ -302,3 +302,31 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .rule-rows .row { min-width: max-content; padding-right: 12px; }
 .rule-end { justify-content: flex-end; padding-bottom: 16px; }
 .btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; transform: none; }
+
+/* texts colored by hand; hues of their own, since two colors of a theme may look alike */
+.tint-0 { --tint: oklch(0.72 0.17 85); }
+.tint-1 { --tint: oklch(0.7 0.15 235); }
+.tint-2 { --tint: oklch(0.7 0.18 350); }
+.tint-3 { --tint: oklch(0.72 0.17 145); }
+.tint-4 { --tint: oklch(0.68 0.17 300); }
+.tint-5 { --tint: oklch(0.72 0.17 45); }
+[class*="tint-"] { background: color-mix(in oklab, var(--tint) 42%, var(--bg-card)); color: var(--text); font-style: normal; }
+.tints { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tint { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: var(--radius); font-family: var(--font-mono); }
+.tint > span { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.tint button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.vlist .ln { cursor: pointer; }
+.vlist .ln:hover { color: var(--text); }
+.row.marked .ln { color: var(--bg-card); background: var(--accent-1); font-weight: 600; }
+.row.gap { border-top: 1px dashed var(--border-strong); }
+
+/* the filter of lines */
+.stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.stage > .view { min-height: 0; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; background: var(--bg-elevated); border-bottom: 1.5px solid var(--border); }
+.filter-bar .input { width: min(30ch, 40vw); }
+.filter-count { margin-left: auto; color: var(--text-mid); }
+.menu { position: relative; }
+.menu > summary { list-style: none; }
+.menu-list { position: absolute; z-index: 2; top: calc(100% + 4px); left: 0; display: grid; gap: 4px; max-height: 50vh; overflow: auto; padding: 8px 12px; white-space: nowrap; background: var(--bg-elevated); border: 1.5px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-offset) var(--shadow-offset) 0 var(--shadow); }
+.menu-list label { cursor: pointer; }

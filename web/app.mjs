@@ -1,8 +1,10 @@
 import { html, effect, render, signal } from './preact.mjs';
 import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
+import { FilterBar, filterOpen, toggleFilter } from './filter.mjs';
 import { Folders } from './folders.mjs';
 import { GoToLine } from './goto.mjs';
+import { Marks } from './marks.mjs';
 import { motionReader } from './motions.mjs';
 import { Picker } from './picker.mjs';
 import { RuleEditor, ruleFromSelection } from './rules.mjs';
@@ -10,8 +12,9 @@ import { SearchForm, focusSearch } from './search.mjs';
 import { Settings } from './settings.mjs';
 import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, ruleOpen, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
+import { Tints } from './tints.mjs';
 import { Files, focusFilter } from './tree.mjs';
-import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
+import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMark, stepMatch } from './view.mjs';
 
 function Top() {
   const { path, query } = shown.value;
@@ -39,15 +42,17 @@ function Status() {
   return html`
     <footer class="status">
       ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>
-        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>`}
+        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>
+        <button class="btn" title="Показать только нужные строки (f)" aria-pressed=${String(filterOpen.value)} onClick=${toggleFilter}>фильтр</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
+      ${coded && html`<${Marks} /><${Tints} />`}
     </footer>`;
 }
 
 const App = () => html`
   <${Top} />
-  <main class="layout"><${Files} /><${View} /><${Toc} /></main>
+  <main class="layout"><${Files} /><div class="stage"><${FilterBar} /><${View} /></div><${Toc} /></main>
   <${Status} />
   ${foldersOpen.value && html`<${Folders} />`}
   ${settingsOpen.value && html`<${Settings} />`}
@@ -71,6 +76,7 @@ addEventListener('keydown', (event) => {
   const act = (() => {
     if (motion) return motionAct(motion);
     if (event.key === 'F3' && !ctrl && !event.altKey) return codeOnScreen() ? () => stepMatch(event.shiftKey) : null;
+    if (event.key === 'F2' && !ctrl && !event.altKey) return codeOnScreen() ? () => stepMark(event.shiftKey) : null;
     if (ctrl && event.code === 'KeyG' && !event.shiftKey) return codeOnScreen() ? () => { lineOpen.value = true; } : null;
     if (ctrl && event.code === 'KeyF') {
       // Prose is wholly in the page, so the browser's own search works there.

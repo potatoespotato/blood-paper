@@ -46,8 +46,17 @@ scripts/install.sh        # ярлык «Paper» в меню и запуск п�
 | `/` | поиск в открытом файле кода |
 | `n`, `N` | то же, что `F3` и `Shift+F3` |
 
+В коде и логах:
+
+| Клавиши | Действие |
+|---|---|
+| `f` | показать только нужные строки; ещё раз — весь файл |
+| `c`, `C` | выделить цветом все места выбранного текста; убрать все цвета |
+| `m` или щелчок по номеру строки | поставить или убрать метку |
+| `F2`, `Shift+F2` | следующая и предыдущая метка |
+
 Настройки: `~/.config/paper-md-blood/prefs.json`. Ключи описаны в [docs/api.md](docs/api.md).
-Последние папки: `~/.local/state/paper-md-blood/state.json`.
+Последние папки: `~/.local/state/paper-md-blood/state.json`, метки строк — `marks.json` рядом.
 
 После установки сервер спит, пока нет открытых страниц, и просыпается сам. Время — в настройках.
 
@@ -68,6 +77,7 @@ just verify               # все проверки
 | [docs/api.md](docs/api.md) | HTTP, SSE, настройки |
 | [docs/specs/launch.md](docs/specs/launch.md) | запуск, установка, сон, последние папки |
 | [docs/specs/highlighting.md](docs/specs/highlighting.md) | подсветка, перенос, как добавить язык |
+| [docs/specs/filter.md](docs/specs/filter.md) | цвет по выделению, метки, фильтр строк |
 | [docs/specs/minified.md](docs/specs/minified.md) | разворот minified JSON и JavaScript |
 | [docs/specs/diagrams.md](docs/specs/diagrams.md) | схемы |
 | [docs/specs/html.md](docs/specs/html.md) | HTML-страницы и доверие |

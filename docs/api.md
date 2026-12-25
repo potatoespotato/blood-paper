@@ -26,12 +26,14 @@
 | `GET /api/dirs?p=` | `{path, up, dirs}`: папки внутри `p`; `~` — домашняя |
 | `GET /api/who` | имя программы, `paper-md-blood` |
 | `GET /api/open?p=&line=&wrap=` | сведения о файле, см. ниже |
-| `GET /api/lines?p=&from=&count=&wrap=&q=&case=&word=` | `{rev, from, rows, nums, cont}` |
+| `GET /api/lines?p=&from=&count=&wrap=&q=&case=&word=&tints=` | `{rev, from, rows, nums, cont, kept}` |
 | `GET /api/find?p=&q=&case=&word=&line=&at=&back=&wrap=` | соседнее совпадение, см. ниже |
 | `GET /api/md?p=&part=` | `{rev, part, parts, html}` |
 | `GET /api/search?q=&p=&case=&word=` | `{files, hits, partial}` |
 | `POST /api/blocks` | `{blocks: [{kind, text}]}`; тело — строка-образец в JSON |
 | `POST /api/try?p=` | проба правила, см. ниже |
+| `GET /api/marks?p=` | `{lines, shown}`: строки с метками; `shown` — те, что видны при этом `filter` |
+| `POST /api/marks?p=` | то же; тело `{lines}` заменяет метки файла |
 | `GET /api/prefs` | содержимое `prefs.json` или `{}` |
 | `POST /api/prefs` | `{"ok":true}` |
 | `GET /api/langs` | `{langs: [{id, files}]}` |
@@ -40,7 +42,9 @@
 | `GET /raw?p=` | исходный файл; всё, кроме картинок, как текст |
 | `GET /page/<N>/<папка>/<путь>` | файл для HTML-страницы; N — число шагов в пути папки, см. `specs/html.md` |
 
-`source=1` в `open`, `lines`, `find`, `md` и `search` — текст как в файле, без разворота (`specs/minified.md`).
+`source=1` в `open`, `lines`, `find`, `md` и `search` — текст как в файле, без разворота (`specs/minified.md`). `marks` тоже его понимает.
+
+`filter` в `open`, `lines`, `find` и `marks` — показать только часть строк, см. ниже.
 
 ### `/api/files`
 
@@ -58,6 +62,8 @@
 | `lines`, `width`, `bytes` | число строк, наибольшая длина строки (не больше 4000), размер показанного текста |
 | `rows` | число рядов при этом `wrap` |
 | `at` | ряд, где начинается `line` |
+| `landed` | строка, к которой относится `at`: с `filter` это `line` или следующая видимая |
+| `kept`, `partial` | сколько строк видно; `partial` — за 2 с отобраны не все |
 | `dir` | полный путь каталога файла |
 | `pretty` | текст развёрнут |
 | `pretty_error` | почему не развёрнут; `""` — причины нет |
@@ -67,8 +73,23 @@
 ### `/api/lines`
 
 `from` и `count` считаются в рядах, `count` не больше 1000. `rows` — HTML рядов с классами подсветки.
-С `wrap` есть `nums` — номер строки каждого ряда. `cont` означает, что первый ряд продолжает строку. Без `wrap` список `nums` пуст.
+С `wrap` есть `nums` — номер строки каждого ряда. `cont` означает, что первый ряд продолжает строку. Без `wrap` и `filter` список `nums` пуст.
+`kept` — сколько строк видно. `tints` — JSON-список текстов, до 6: их места получают классы `tint-0`…`tint-5`.
 С `q` совпадения отмечены `<mark>`; `case` и `word` — как в поиске.
+
+### `filter`
+
+JSON-объект. Строка видна, если верно хотя бы одно условие. Пустой или неверный фильтр не действует.
+С фильтром `rows`, `at` и `from` считаются внутри видимых строк, а номера строк остаются настоящими.
+
+| Ключ | Значение |
+|---|---|
+| `q`, `case`, `word` | текст, как в поиске; `case` и `word` — `true` или `false` |
+| `rules` | номера правил в `prefs.highlights`, с 0 |
+| `tints` | тексты, с учётом регистра |
+| `marks` | `true` — строки с метками |
+| `near` | сколько строк добавить вокруг каждой, не больше 100 |
+| `hide` | `true` — показать остальные строки; `near` не действует |
 
 ### `/api/find`
 
@@ -132,7 +153,7 @@
 | 404 | файла или папки нет, путь вне папки |
 | 413 | файл больше 256 MB (`/api/open`, `/api/lines`, `/api/find`, `/api/md`) |
 | 415 | двоичный файл; в `POST` — не JSON по заголовку |
-| 422 | неверный JSON в `POST` (в `/api/blocks` и `/api/try` — и другой тип тела); в `/api/state` ещё неполный путь в `root` |
+| 422 | неверный JSON в `POST` (в `/api/blocks`, `/api/try` и `/api/marks` — и другой тип тела); в `/api/state` ещё неполный путь в `root` |
 | 500 | настройки или состояние не записаны |
 
 ## Командная строка
