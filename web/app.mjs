@@ -10,6 +10,7 @@ import { SearchForm, focusSearch } from './search.mjs';
 import { Settings } from './settings.mjs';
 import { filesOpen, firstPlace, folders, foldersOpen, lineOpen, load, picker, place, prefs, rawUrl, ruleOpen, settingsOpen, shown, status, toc } from './state.mjs';
 import { applyPrefs } from './theme.mjs';
+import { Tints } from './tints.mjs';
 import { Files, focusFilter } from './tree.mjs';
 import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isSheet, motionAct, start, stepMatch } from './view.mjs';
 
@@ -42,6 +43,7 @@ function Status() {
         <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
+      ${coded && html`<${Tints} />`}
     </footer>`;
 }
 

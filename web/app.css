@@ -302,3 +302,16 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .rule-rows .row { min-width: max-content; padding-right: 12px; }
 .rule-end { justify-content: flex-end; padding-bottom: 16px; }
 .btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; transform: none; }
+
+/* texts colored by hand; hues of their own, since two colors of a theme may look alike */
+.tint-0 { --tint: oklch(0.72 0.17 85); }
+.tint-1 { --tint: oklch(0.7 0.15 235); }
+.tint-2 { --tint: oklch(0.7 0.18 350); }
+.tint-3 { --tint: oklch(0.72 0.17 145); }
+.tint-4 { --tint: oklch(0.68 0.17 300); }
+.tint-5 { --tint: oklch(0.72 0.17 45); }
+[class*="tint-"] { background: color-mix(in oklab, var(--tint) 42%, var(--bg-card)); color: var(--text); font-style: normal; }
+.tints { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.tint { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 8px; border-radius: var(--radius); font-family: var(--font-mono); }
+.tint > span { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.tint button { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }

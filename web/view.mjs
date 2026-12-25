@@ -5,7 +5,8 @@ import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
 import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
-import { VirtualList } from './vlist.mjs';
+import { VirtualList, copiedText } from './vlist.mjs';
+import { clearTints, tints, tintParam, toggleTint } from './tints.mjs';
 
 const REMEMBER_MS = 300;
 const SETTLE_FRAMES = 10;
@@ -133,7 +134,7 @@ function showCode(info, row, mark = -1, exact = true) {
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
-    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asParams(sought) }),
+    load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asParams(sought), ...tintParam() }),
     onStale: () => reload(),
     onMove: (at) => {
       if (remark && Math.abs((list?.topRow ?? Infinity) - remark.row) > 1) remark = null;
@@ -279,6 +280,13 @@ function scrollToEnd() {
   down();
 }
 
+/** Gives all places of the selected text a color, or takes it away. */
+function tintSelection() {
+  const text = copiedText(getSelection()) ?? getSelection().toString();
+  const problem = toggleTint(text);
+  if (problem) say(problem);
+}
+
 /** What a motion from motions.mjs does with the text on screen; null when the key is to be left to the browser. */
 export function motionAct({ name, count }) {
   const times = count || 1;
@@ -296,6 +304,8 @@ export function motionAct({ name, count }) {
     case 'find': return list && (() => focusSearch(true));
     case 'next': return list && (() => stepMatch(false));
     case 'previous': return list && (() => stepMatch(true));
+    case 'tint': return list && tintSelection;
+    case 'untint': return list && clearTints;
     default: return null;
   }
 }
@@ -322,6 +332,7 @@ export function start() {
     const { topRow, topLine } = list;
     showCode({ ...shown.value.info, line: topLine }, topRow);
   });
+  onChange(() => tints.value, () => list?.refresh());
   onChange(() => prefs.value.wrap, () => { if (list) reload(); });
   onChange(() => rulesSaved.value, () => { if (shown.value.query) navigate({ ...place.value, ...scroll() }); else reload(); });
 

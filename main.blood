@@ -157,7 +157,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
                 http.Response.json(200, Files { root: root.clone(), files: s.files.clone() })
             } } },
             4 => st.with { mut s => open_info(mut s, root, param(req, "p"), number(req, "line"), cols_of(number(req, "wrap")), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
-            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            5 => st.with { mut s => page(mut s, root, param(req, "p"), number(req, "from"), number(req, "count"), cols_of(number(req, "wrap")), query_of(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), tints_of(param(req, "tints"))) },
             6 => st.with { mut s => part(mut s, root, param(req, "p"), number(req, "part"), Rules.parse(std.sys.Fs.read_text(prefs) ?? ""), as_source(req)) },
             7 => if !stays_in(param(req, "p")) { refuse(404, "file not found") } else { st.with { mut s => {
                 let q = query_of(req)
@@ -245,10 +245,13 @@ priv fn find(mut s: State, root: str, path: str, q: Query, line: u64, at: u64, b
     http.Response.json(200, near(s.docs[last], q, line, at, back, wrap))
 }
 
-/// Lines, or rows with `wrap`, as HTML; the matches of `q` are marked.
-priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules) -> http.Response needs { std.sys.Fs } {
+/// Lines, or rows with `wrap`, as HTML; the matches of `q` are marked, and `tints` have their colors.
+priv fn page(mut s: State, root: str, path: str, from: u64, count: u64, wrap: u64, q: Query, rules: Rules, tints: Vec<str>) -> http.Response needs { std.sys.Fs } {
     try { open_doc(mut s.docs, root, path, rules, q.source)? } catch { e => return why(e) }
     let last = s.docs.len() - 1
+    s.docs[last].tints = tints.clone()
+    // A search shows the same document without them.
+    defer s.docs[last].tints = []
     if wrap > 0 {
         s.docs[last].wrap_to(wrap)
         let total = s.docs[last].tops[s.docs[last].lines()]
