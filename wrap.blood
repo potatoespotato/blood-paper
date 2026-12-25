@@ -122,10 +122,11 @@ pub fn Doc.rows_between(mut d: Doc, from: u64, to: u64, q: Query) -> Wrapped {
         if size <= MAX_SHOWN {
             lex(mut lx, d.grammar[0], head, mut spans, mut tokens)
         } else {
-            // The next line must start in the state `state_at` gives it, which reads only the shown part.
+            // The next line must start in the state `state_at` gives it.
             let own = lx
             lex(mut own, d.grammar[0], head, mut spans, mut tokens)
             lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
+            d.after_long(i, mut lx)
         }
         d.apply_rules(head, mut tokens)
         let kept = size > COLORED

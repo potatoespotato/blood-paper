@@ -1,0 +1,192 @@
+namespace paper
+
+fn blocks_of(id: str, text: str) -> Vec<Region> {
+    let .Some(rules) = scan_of(lang_by_id(id) ?? no_lang()) else { return [] }
+    let .Some(x) = index_of(text, move rules, 0, MAX_INDEX) else { return [] }
+    x.blocks.clone()
+}
+
+/// The text of every block of `kind`.
+fn blocks_like(id: str, text: str, kind: u8) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in blocks_of(id, text) { if b.kind == kind { out.push(text[b.start.to_u64()..b.end.to_u64()].clone()) } }
+    out
+}
+
+/// Tokens clipped to `a..b`, those of one group that touch joined.
+fn painted(all: Vec<Token>, a: u64, b: u64) -> str {
+    let out = ""
+    let end: u64 = 0
+    let group = ""
+    for t in all {
+        let from = std.num.max(t.start, a)
+        let to = std.num.min(t.end, b)
+        if from >= to { continue }
+        if from != end || t.group != group { out.push(" $from ${t.group}") }
+        end = to
+        group = t.group.clone()
+    }
+    "$out $end"
+}
+
+/// Where colors found by the index differ from those of the lexer that read the text from its start.
+fn differs(path: str, text: str) -> str {
+    let d = Doc.new(path, "1", lang_of(path), [], text.clone())
+    d.prepare()
+    if !d.has_index() { return "$path has no index" }
+    let lx = lx_start(d.lang)
+    let spans: Vec<syntax.Span> = []
+    let want: Vec<Token> = []
+    let got: Vec<Token> = []
+    for i in 0..d.lines() {
+        let line = d.line(i)
+        let start = lx
+        lex(mut lx, d.grammar[0], line, mut spans, mut want)
+        if !by_line(d.lang) {
+            let own = d.state_by_index(i)
+            lex(mut own, d.grammar[0], line, mut spans, mut got)
+            if painted(want, 0, line.len()) != painted(got, 0, line.len()) { return "$path line $i: $line" }
+        }
+        let a: u64 = 600
+        while a + 40 < line.len() {
+            let from = line.floor_char_boundary(a)
+            let to = line.floor_char_boundary(a + 40)
+            if painted(want, from, to) != painted(d.piece_tokens(i, from, to, start), from, to) { return "$path line $i from $from: ${line[from..to]}" }
+            a += 331
+        }
+    }
+    ""
+}
+
+/// `text` many times over: as lines, and all in one line.
+fn check_far(path: str, text: str) {
+    let many = text.repeat(12_000 / text.len() + 1)
+    assert differs(path, many) == ""
+    assert differs(path, many.replace("\n", " ")) == ""
+}
+
+test "brackets, strings and comments of JavaScript are blocks" {
+    let text = "f({ a: [1, \"}\"] }) // {\n/* ( */ g(`x$${ {b: `}`} }y`)"
+    assert blocks_like("javascript", text, BRACE) == ["{ a: [1, \"}\"] }", "{b: `}`}"]
+    assert blocks_like("javascript", text, BRACKET) == ["[1, \"}\"]"]
+    assert blocks_like("javascript", text, QUOTE) == ["\"}\""]
+    assert blocks_like("javascript", text, LINE) == ["// {"]
+    assert blocks_like("javascript", text, COMMENT) == ["/* ( */"]
+}
+
+test "a slash begins a regex or divides" {
+    assert blocks_like("javascript", "a = b / c / d", REGEX) == []
+    assert blocks_like("javascript", "a = /[/\"]\\/{/g.test(b)", REGEX).len() == 1
+    assert blocks_like("javascript", "a = b /* note */ / 2 / c", REGEX) == []
+    assert blocks_like("javascript", "if (a) /\"/.test(b)", REGEX).len() == 1
+}
+
+test "a block of Python ends where its indent does" {
+    let text = "class A:\n    def f(self):\n        return 1\n\n    # of f no more\n    async def g(self): pass\nx = 1\ndef h():\n  '''\ndef no\n'''\n"
+    assert blocks_like("python", text, CLASS) == ["class A:\n    def f(self):\n        return 1\n\n    # of f no more\n    async def g(self): pass\n"]
+    let defs = blocks_like("python", text, DEF)
+    assert defs.len() == 3
+    assert defs[0] == "def f(self):\n        return 1\n"
+    assert defs[1] == "async def g(self): pass\n"
+    assert defs[2] == "def h():\n  '''\ndef no\n'''\n"
+}
+
+test "a string within an f-string may have the same quotes" {
+    let text = "a = f\"x{d[\"k\"]}y\" + \"z\"\n"
+    assert blocks_like("python", text, QUOTE).len() == 2
+    // The lexer alone would take `k` for code.
+    let got = html("python", text)
+    assert got.contains("<span class=\"t-operator\">+</span>")
+    assert !got.contains(">k<")
+}
+
+test "colors by the index are those of the lexer, in every language with one" {
+    check_far("a.js", "const a = {b: 'it\\'s', c: /['\"]/g}; /* it's \" */\nlet t = `one $${a.b + `in $${1}` } two \"`; x = a / b / c; // don't\n")
+    check_far("a.ts", "function f<T>(a: T): string { return `\\`$${a}` } // `\n")
+    check_far("a.py", "@d\ndef f(a, b=\"\\\"\"):\n    '''it's a \"\"\" text'''\n    return r'\\' + f'{a!r}' # don't\n")
+    check_far("a.rs", "fn f<'a>(x: &'a str) -> char { let s = r#\"a \" b\"#; '\"' } /* a /* b */ c */ // \"\n")
+    check_far("a.go", "var a = `raw \" text` + \"a\\\"b\" + string('\"') /* ` */ // `\n")
+    check_far("a.c", "#define A \"x\\\"\"\nchar c = '\"'; /* \" */ int a = b / 2; // it's\n")
+    check_far("a.java", "String s = \"\"\"\n  a \" b\n  \"\"\"; char c = '\"'; /* ' */ // \"\n")
+    check_far("a.lua", "local a = [[ it's ]] .. \"b\" -- don't\n--[[ \" ]] local b = 'c'\n")
+    check_far("a.sql", "SELECT 'it''s', \"a\" FROM b; -- don't\n/* ' */ INSERT INTO c VALUES ('--');\n")
+    check_far("a.css", "a::before { content: \"\\\"}\"; background: url(https://x.y/z) } /* it's */\n.left-\\[1px\\] { color: red }\n")
+    check_far("a.scss", "$$a: url(//x.y); // it's\n.b { &:hover { color: #fff } }\n")
+    check_far("a.json", "{\"a\": [1, true, \"\\\\\", \"it's { \\\" }\"]},\n")
+    check_far("a.swift", "let a = \"x \\(b) y\" /* a /* \" */ b */ // it's\n")
+    check_far("a.toml", "a = \"x # y\" # it's\n")
+    check_far("a.graphql", "\"\"\"\nit's a \" text\n\"\"\"\ntype A { b: C } # don't\n")
+    check_far("a.proto", "message A { string b = 1; } // it's\n/* \" */\n")
+    check_far("a.tf", "a \"b\" { c = \"d\" } # it's\n/* \" */\n")
+}
+
+test "languages without blocks are read from a safe line" {
+    check_far("a.html", "<p class=\"a>b\">it's</p><!-- <b> -->\n<script>let a = '<'; // it's\n</script><style>a { color: red } /* > */</style>\n")
+    check_far("a.sh", "a=\"x $$(b 'c\"') y\" # don't\ncat <<EOF\nit's \" $$(\nEOF\nif [ -n \"$$a\" ]; then echo 'b\nc'; fi\n")
+    check_far("Dockerfile", "FROM a\nRUN b \\\n  && c \"d\"\n# it's\n")
+    check_far("Makefile", "a: b\n\techo \"c\" \\\n\t  d\nx = 1\n")
+    check_far("justfile", "a b:\n    echo \"c\"\nx := '1'\n")
+    check_far("a.diff", "--- a/b\n+++ b/b\n@@ -1,2 +1,2 @@\n-a\n+b\n c\n")
+}
+
+test "a long script in a page has an index of its own" {
+    let body = "let a = `it's $${b}`; /* < */\n".repeat(900)
+    assert differs("a.html", "<p>one</p>\n<script>\n$body</script>\n<p title=\"x\">two</p>\n") == ""
+    assert differs("a.html", "<script>${body.replace("\n", " ")}</script><i>x</i>\n") == ""
+}
+
+test "colors are right far inside one literal" {
+    let words = "if it is so then \"for\" ".repeat(900)
+    assert differs("a.js", "a = 1; /* $words */ let b = 2;") == ""
+    assert differs("a.js", "a = `$words $${ `in $${ [1] } ` } $words`; let b = 2;") == ""
+    assert differs("a.py", "a = '''$words'''; b = 2") == ""
+    assert differs("a.rs", "let a = r##\"$words\"##; /* /* $words */ $words */ let b = 2;") == ""
+    assert differs("a.go", "var a = `$words`; var b = 2") == ""
+    assert differs("a.css", "a { b: \"${words.replace("\"", "'")}\" } c { color: red }") == ""
+}
+
+test "without matching brackets there are no blocks, but literals are known" {
+    assert blocks_of("javascript", "f(a]").len() == 0
+    let c = blocks_like("c", "f(a] \"b\" }", QUOTE)
+    assert c.len() == 0
+    assert differs("a.c", "f(a] \"b\" /* c */ }\n".repeat(800)) == ""
+    assert differs("a.css", "} a { b: \"c\" }\n".repeat(800)) == ""
+}
+
+test "an index over the limit is dropped, and colors come the way they did before" {
+    let deep = "[".repeat(3_000_000)
+    let .Some(rules) = scan_of(lang_by_id("json") ?? no_lang()) else { assert false; return }
+    assert index_of(deep, move rules, 0, MAX_INDEX) is .None
+    let d = Doc.new("a.json", "1", lang_of("a.json"), [], deep)
+    assert !d.has_index()
+    assert d.html(0, 1, [])[0].contains("t-punctuation")
+}
+
+test "broken text is read to its end" {
+    let parts = ["\"", "'", "`", "$${", "}", "{", "/*", "*/", "//", "#", "\"\"\"", "f'{", "r#\"", "\\", "\n", "<!--", "<script>", "$$(", ")", "((", "<<E", "url(", "\0", "я", "\nCOPY a FROM stdin;\n"]
+    for path in ["a.js", "a.py", "a.rs", "a.go", "a.c", "a.java", "a.lua", "a.sql", "a.css", "a.json", "a.html", "a.sh", "Dockerfile", "Makefile", "a.diff", "a.swift"] {
+        let seed: u64 = 7
+        for _ in 0..12 {
+            let text = ""
+            for _ in 0..600 {
+                seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+                text.push(parts[seed / 65_536 % parts.len()])
+            }
+            let d = Doc.new(path, "1", lang_of(path), [], text)
+            d.prepare()
+            if !d.has_index() { continue }
+            for i in 0..d.lines() {
+                let lx = d.state_by_index(i)
+                let _ = d.piece_tokens(i, 0, d.line_end(i) - d.starts[i], lx)
+            }
+        }
+    }
+}
+
+test "a slash slash is a comment in scss, and an address is not" {
+    let css = html("css", "a{b:url(https://x.y/z)}c{color:red}")
+    assert !css.contains("t-comment")
+    assert css.contains("<span class=\"t-string\">https://x.y/z</span>")
+    assert tinted("a.scss", "a { b: 1 } // c\n", 0).contains("<span class=\"t-comment\">// c</span>")
+    assert !html("css", "a { b: \"c\\\nd }\" } /* e */").contains("<span class=\"t-property\">d")
+}

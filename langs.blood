@@ -60,6 +60,8 @@ pub struct Lang {
     pub sections: bool = false,
     /// Whether `#fff` is a number.
     pub hash_numbers: bool = false,
+    /// Whether `url(//a.b/c)` holds an address and not a comment.
+    pub urls: bool = false,
 }
 
 pub fn languages() -> Vec<Lang> {
@@ -145,7 +147,7 @@ pub fn languages() -> Vec<Lang> {
 pub fn css_lang() -> Lang {
     Lang {
         id: "css", exts: "css scss less", block_open: "/*", block_close: "*/", inside_word: "-.", word_start: "@-",
-        key_mark: ":", hash_numbers: true,
+        key_mark: ":", hash_numbers: true, urls: true,
     }
 }
 

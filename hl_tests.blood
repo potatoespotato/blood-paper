@@ -103,7 +103,9 @@ test "after a jump over too much text colors are right or absent" {
     for _ in 0..34_000 { filler.push(row) }
     assert filler.len() > 33_554_432
     let last: u64 = 34_001
-    assert tinted("a.py", "\"\"\"\n${filler}if x\n", last) == "if x"
+    assert tinted("a.py", "\"\"\"\n${filler}if x\n", last) == "<span class=\"t-string\">if x</span>"
+    // Brackets that do not match leave this one without an index.
+    assert tinted("a.js", "f(]\n${filler}if (x) {\n", last) == "if (x) {"
     assert tinted("a.json", "[\n${filler}true\n", last).contains("t-constant")
     assert tinted("a.sql", "SELECT 1;\n${filler}SELECT 2;\n", last).contains("t-keyword")
     assert tinted("a.sql", "COPY a (b) FROM stdin;\n${filler}don't 1\n", last) == "don't 1"

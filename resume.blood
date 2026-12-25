@@ -1,0 +1,174 @@
+/// Starts the lexer in the middle of a text. What the place is inside of comes from the index of blocks, and the lexer is
+/// brought there by the opening mark alone: its own state cannot be written from outside.
+namespace paper
+
+/// How far before a place the lexer starts to know what a name or a `/` there means.
+const WARM: u64 = 2048
+/// A literal that began this close is lexed from its start.
+const SHORT_LITERAL: u64 = 4096
+/// How much text around a piece is lexed too: what a word is may depend on what stands next to it.
+const PIECE_WARM: u64 = 512
+const PIECE_AHEAD: u64 = 256
+/// No closing mark is longer, but for raw strings nobody writes.
+const CLOSER: u64 = 16
+/// A piece of a line this far from a known place is left without colors.
+const MAX_FAR: u64 = 262_144
+
+/// A place to start the lexer from: byte `at`, in state `lx`. `before` has to be put before the text there, for a
+/// string that the lexer cannot be inside of at its start. `code` tells that the place is not in a literal.
+pub struct Resume { pub at: u64, pub lx: Lx, pub before: str, pub code: bool }
+
+/// Whether colors can be found from the middle of the text. What that takes is made at the first question.
+pub fn Doc.has_index(mut d: Doc) -> bool {
+    if !d.indexed {
+        d.indexed = true
+        if scan_of(d.lang) is .Some(rules) {
+            if index_of(d.text, move rules, MIN_BLOCK, MAX_INDEX) is .Some(x) { d.index.push(move x) }
+        } else if anchors_of(d.lang, d.text) is .Some(a) { d.anchors.push(move a) }
+    }
+    d.index.len() > 0 || d.anchors.len() > 0
+}
+
+/// The state at the start of line `i`. The document must have an index.
+pub fn Doc.state_by_index(d: Doc, i: u64) -> Lx {
+    let to = d.starts[i]
+    let warm = in_list(WEB, d.lang.id) || d.lang.engine == .Markup
+    let r = d.resume(if !warm { to } else if to > WARM { to - WARM } else { 0 })
+    if !warm && r.code { return lx_start(d.lang) }
+    if to - r.at > MAX_CATCH_UP { return .Plain }
+    let lx = r.lx
+    let spans: Vec<syntax.Span> = []
+    let scratch: Vec<Token> = []
+    let at = r.at
+    // Not `of_str`: that would copy the whole text.
+    let bytes: [u8] = d.text
+    while at < to {
+        let end = std.bytes.find_byte(bytes, at, to, '\n')
+        let stop = if end > at && bytes[end - 1] == '\r' { end - 1 } else { end }
+        if at == r.at { lex_skip(mut lx, d.grammar[0], "${r.before}${d.text[at..stop]}", mut spans, mut scratch) } else { lex_skip(mut lx, d.grammar[0], d.text[at..stop], mut spans, mut scratch) }
+        at = end + 1
+    }
+    lx
+}
+
+/// The tokens in bytes `a..b` of line `i`, which starts in state `lx`. Their places are in the line. The document must
+/// have an index.
+pub fn Doc.piece_tokens(d: Doc, i: u64, a: u64, b: u64, lx: Lx) -> Vec<Token> {
+    let base = d.starts[i]
+    let r = Resume { at: base, lx, before: "", code: true }
+    if a > PIECE_WARM {
+        let near = d.resume(base + a - PIECE_WARM)
+        if near.at > base { r = move near }
+    }
+    if base + a - std.num.min(r.at, base + a) > MAX_FAR { return [] }
+    // Alone at its start, `[` would make a title of the rest.
+    if d.lang.sections && r.at > base { r.before = ",${r.before}" }
+    let end = d.text.floor_char_boundary(std.num.min(base + b + PIECE_AHEAD, d.line_end(i)))
+    // Without its end a regex would be read as a division.
+    end = d.regex_to(end)
+    let spans: Vec<syntax.Span> = []
+    let tokens: Vec<Token> = []
+    let own = r.lx
+    lex(mut own, d.grammar[0], "${r.before}${d.text[r.at..end]}", mut spans, mut tokens)
+    let skip = r.before.len()
+    let from = r.at - base
+    let out: Vec<Token> = []
+    for t in tokens { if t.end > skip { out.push(Token { start: from + std.num.max(t.start, skip) - skip, end: from + t.end - skip, group: t.group.clone() }) } }
+    out
+}
+
+/// Where to start to know the colors at byte `near`, there or a little before it.
+priv fn Doc.resume(d: Doc, near: u64) -> Resume {
+    if d.index.len() > 0 { return resume_in(d.index[0], d.grammar[0], d.text, near) }
+    if d.anchors[0].around(near) is .Some(k) {
+        let from = d.anchors[0].embedded[k].from
+        let script = d.anchors[0].embedded[k].script
+        let r = resume_in(d.anchors[0].embedded[k].index, d.grammar[0].inner[if script { 0 } else { 1 }], d.text[from..d.anchors[0].embedded[k].to], near - from)
+        let m = MarkupState { mode: .Normal, opening: .None, body: if script { .Script } else { .Style }, script: syntax.start("typescript"), style: .Normal }
+        match r.lx {
+            .Rich { lexer } => m.script = lexer,
+            .Table { mode } => m.style = mode,
+            _ => (),
+        }
+        return Resume { at: from + r.at, lx: .Markup { m }, before: r.before, code: false }
+    }
+    Resume { at: d.anchors[0].before(near), lx: lx_start(d.lang), before: "", code: false }
+}
+
+/// The end of the regex around byte `at`, or `at`.
+priv fn Doc.regex_to(d: Doc, at: u64) -> u64 {
+    if d.index.len() > 0 {
+        let spot = d.index[0].spot(d.text, at)
+        return if spot.kind == REGEX { spot.to } else { at }
+    }
+    let k = d.anchors[0].around(at) ?? return at
+    let from = d.anchors[0].embedded[k].from
+    let spot = d.anchors[0].embedded[k].index.spot(d.text[from..d.anchors[0].embedded[k].to], at - from)
+    if spot.kind == REGEX { from + spot.to } else { at }
+}
+
+/// `Doc.resume` for a text of the language of `g` with the index `x`.
+priv fn resume_in(x: Index, g: Grammar, text: str, near: u64) -> Resume {
+    let lang = g.lang
+    let spot = x.spot(text, near)
+    let frames = ""
+    // The lexer itself does not follow more of them.
+    let skip = spot.frames.len() - std.num.min(spot.frames.len(), 8)
+    for f in spot.frames[skip..] { frames.push("`$${"); frames.push("{".repeat(std.num.min(f.braces.to_u64(), 100))) }
+    if spot.kind == END { return Resume { at: spot.from, lx: lx_fed(g, frames), before: if divides(x, lang, text, spot.from) { "0" } else { "" }, code: true } }
+    let from = spot.from
+    let open = text.byte(from)
+    if near - from <= SHORT_LITERAL && spot.kind != ROWS && spot.kind != URL {
+        // The text of a template goes on after `}`.
+        if spot.kind == TEMPLATE && open == '}' { frames.push("`$${") }
+        return Resume { at: from, lx: lx_fed(g, frames), before: "", code: false }
+    }
+    // Not in the middle of the closing mark.
+    let last = std.num.max(from + 3, spot.to - std.num.min(spot.to, CLOSER))
+    let at = text.floor_char_boundary(std.num.min(near, last))
+    // Not between a backslash and what it escapes.
+    while at > from + 1 && text.byte(at - 1) == '\\' { at -= 1 }
+    if spot.kind == ROWS { return Resume { at, lx: .Sql { lexer: syntax.start("sql"), data: true }, before: "", code: false } }
+    let before = ""
+    if lang.engine == .Table {
+        let mode: Mode = match spot.kind {
+            COMMENT => .Comment,
+            RAW => .RawString,
+            QUOTE if lang.urls => if open == '"' { .Double } else { .Single },
+            _ => .Normal,
+        }
+        if spot.kind == URL { before = "url(" } else if mode == .Normal { before = text[from..from + if spot.kind == QUOTE || open == '#' { 1u64 } else { 2u64 }].clone() }
+        return Resume { at, lx: .Table { mode }, before, code: false }
+    }
+    let quote = if open == '\'' { "'" } else { "\"" }
+    let feed = match spot.kind {
+        COMMENT => "/*".repeat(if in_list("rust swift sql", lang.id) { if at - from > 1_000_000 { 1 } else { std.num.min(nesting(text, from, at), 1000) } } else { 1 }),
+        TEMPLATE => "`",
+        RAW => if open == 'r' { text[from..(text.find_from("\"", from) ?? from) + 1].clone() } else { quote.repeat(3) },
+        QUOTE => if in_list("json swift blood", lang.id) { before = quote; "" } else if in_list("rust sql", lang.id) { quote } else { "$quote\\" },
+        LINE => if lang.id == "c" { "//\\" } else { before = if lang.id == "python" { "#" } else if lang.id == "sql" { "--" } else { "//" }; "" },
+        REGEX => { before = "/"; "" },
+        _ => "",
+    }
+    Resume { at, lx: lx_fed(g, "$frames$feed"), before, code: false }
+}
+
+/// Whether the text from `at` on, in code, begins with a division. At its start the lexer would take that for a regex.
+priv fn divides(x: Index, lang: Lang, text: str, at: u64) -> bool {
+    let i = at
+    while i < text.len() && text.byte(i) == ' ' { i += 1 }
+    if i + 1 >= text.len() || text.byte(i) != '/' || !in_list(WEB, lang.id) { return false }
+    let kind = x.spot(text, i + 1).kind
+    kind != REGEX && kind != COMMENT && kind != LINE
+}
+
+/// The state after a line `opening`.
+priv fn lx_fed(g: Grammar, opening: str) -> Lx {
+    let lx = lx_start(g.lang)
+    if opening.len() > 0 {
+        let spans: Vec<syntax.Span> = []
+        let scratch: Vec<Token> = []
+        lex_skip(mut lx, g, opening, mut spans, mut scratch)
+    }
+    lx
+}

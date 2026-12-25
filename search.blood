@@ -4,6 +4,8 @@ pub const CONTEXT: u64 = 2
 const MAX_HITS: u64 = 500
 /// How many bytes are shown on each side of a match that is far into a long line.
 const SIDE: u64 = 80
+/// Up to here a line is colored from its start rather than an index made for it alone.
+const SHORT_START: u64 = 16_384
 const BUDGET_NS: u64 = 2_000_000_000
 /// How many files are read at the same time. More threads gain little and each keeps memory of its own.
 const READERS: u64 = 4
@@ -111,12 +113,17 @@ priv fn row_pieces(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
     let tokens: Vec<Token> = []
     let scratch: Vec<Token> = []
     let last = std.num.min(hits[hits.len() - 1].end + SIDE, size)
-    let head = d.text[base..d.text.floor_char_boundary(base + std.num.min(COLORED, last))].clone()
-    // The next line must start in the state `state_at` gives it, which reads only the shown part.
-    let own = lx
-    lex(mut own, d.grammar[0], head, mut spans, mut tokens)
+    let by_index = (last > SHORT_START || d.indexed) && d.has_index()
+    let start_lx = lx
+    let head = d.text[base..d.text.floor_char_boundary(base + if by_index { MAX_SHOWN } else { std.num.min(COLORED, last) })].clone()
+    // The next line must start in the state `state_at` gives it.
+    if !by_index {
+        let own = lx
+        lex(mut own, d.grammar[0], head, mut spans, mut tokens)
+    }
     lex_skip(mut lx, d.grammar[0], shown(head), mut spans, mut scratch)
-    d.apply_rules(head, mut tokens)
+    d.after_long(i, mut lx)
+    if !by_index { d.apply_rules(head, mut tokens) }
     let out = std.bytes.Bytes.new()
     let done: u64 = 0
     let h: u64 = 0
@@ -133,6 +140,12 @@ priv fn row_pieces(mut d: Doc, i: u64, mut lx: Lx, hits: Vec<Hit>) -> str {
             h += 1
         }
         if a > done { out.push_str("<span class=\"cut\">… ${a - done} bytes </span>") }
+        if by_index {
+            tokens = d.piece_tokens(i, a, b, start_lx)
+            // Rules reach only the shown part of a line.
+            if a < MAX_SHOWN { d.apply_rules(head, mut tokens) }
+            t = 0
+        }
         while t < tokens.len() && tokens[t].end <= a { t += 1 }
         let colors: Vec<Token> = []
         let j = t

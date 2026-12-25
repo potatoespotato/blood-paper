@@ -207,13 +207,42 @@ test "lines with matches in the shown part and lines around stay as they were" {
 }
 
 test "colors after a line in pieces are those of the page" {
-    // A string opens past the shown part: the page does not know of it, so the excerpt must not either.
+    // A string opens past the shown part. The page and the excerpt both know of it.
     let text = "x = 1${" ".repeat(5000)}needle = \"\"\"\nif x: pass\n"
     let d = doc("a.py", text)
     let (rows, _) = rows_for(mut d, "needle")
     let page = doc("a.py", text)
+    assert rows[1] == "<span class=\"t-string\">if x: pass</span>"
     assert rows[1] == page.html(1, 2, [])[0]
+    assert rows[1] == page.html(0, 2, [])[1]
     assert rows[0].contains("t-string")
+}
+
+test "a match far into a line has the colors of its place" {
+    let filler = "a = {b: 'c'}; ".repeat(40_000)
+    let far = "$filler/* needle */ let needle = `needle`;"
+    let (rows, count) = rows_for(mut doc("a.js", far), "needle")
+    assert count == 3
+    assert rows[0].contains("<span class=\"t-comment\">/* <mark>needle</mark> */</span>")
+    assert rows[0].contains("<span class=\"t-variable\"><mark>needle</mark></span>")
+    assert rows[0].contains("<span class=\"t-string\">`<mark>needle</mark>`</span>")
+}
+
+test "a file changed after its index was made gets a new one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        let root = std.sys.Fs.resolve(t.path())?
+        let filler = "a = {b: 'c'}; ".repeat(40_000)
+        std.sys.write_text(t.join("a.js"), "$filler let needle = 1;")?
+        let docs: Vec<Doc> = []
+        open_doc(mut docs, root, "a.js", no_rules(), false)?
+        let old = search(mut docs, root, ["a.js"], exact("needle"), no_rules())
+        assert !old.files[0].hunks[0].rows[0].contains("t-comment")
+        std.sys.write_text(t.join("a.js"), "/* $filler let needle = 1; */")?
+        let new = search(mut docs, root, ["a.js"], exact("needle"), no_rules())
+        assert new.files[0].hunks[0].rows[0].contains("t-comment")
+    }
 }
 
 test "a page shows the start of the line even when a match is further on" {
