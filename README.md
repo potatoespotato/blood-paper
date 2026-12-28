@@ -4,6 +4,40 @@
 Логи раскрашены, а свои правила подсветки собираются из блоков по строке-образцу: кнопка «+ правило» внизу окна.
 Показывает также схемы Mermaid, HTML-страницы и картинки. Работает локально и слушает только `127.0.0.1`.
 
+## Как это выглядит
+
+Markdown с оглавлением, схемой и кодом:
+
+![Markdown](docs/screenshots/markdown.png)
+
+Лог в тёмной теме: фильтр оставил строки с `payments` и по две соседние:
+
+![Лог с фильтром](docs/screenshots/log.png)
+
+Поиск по проекту:
+
+![Поиск по проекту](docs/screenshots/search.png)
+
+### Схемы Mermaid
+
+Это часть типов. Полный список — в [docs/specs/diagrams.md](docs/specs/diagrams.md).
+
+| `flowchart` | `erDiagram` |
+|:---:|:---:|
+| ![flowchart](docs/screenshots/flowchart.png) | ![erDiagram](docs/screenshots/er.png) |
+
+| `sequenceDiagram` | `sankey` |
+|:---:|:---:|
+| ![sequenceDiagram](docs/screenshots/sequence.png) | ![sankey](docs/screenshots/sankey.png) |
+
+| `gitGraph` | `architecture` |
+|:---:|:---:|
+| ![gitGraph](docs/screenshots/git.png) | ![architecture](docs/screenshots/architecture.png) |
+
+| `gantt` | `mindmap` |
+|:---:|:---:|
+| ![gantt](docs/screenshots/gantt.png) | ![mindmap](docs/screenshots/mindmap.png) |
+
 ## Сборка
 
 Нужны Blood 0.0.22 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
