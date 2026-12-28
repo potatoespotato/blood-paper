@@ -196,3 +196,13 @@ test "the excerpt shows the declarations inside a function without a name" {
 test "a head in Blood may have braces of its own" {
     assert chain("a.blood", "pub fn go(\n    a: str,\n) -> str needs { std.a } fails { std.b } {\n    hit\n}\n") == ["pub fn go("]
 }
+
+test "TypeSpec has words of its own for declarations" {
+    let text = "namespace Shop {\n  @doc(\"a\")\n  model Pet extends Base {\n    hit: string;\n  }\n  interface Pets {\n    hit: string;\n  }\n  op list(\n    hit: string,\n  ): Pet;\n}\n"
+    assert scoped("a.tsp", text, 3) == [0, 2]
+    assert scoped("a.tsp", text, 6) == [0, 5]
+    assert scoped("a.tsp", text, 9) == [0, 8]
+    // Without the last bracket the indent tells.
+    assert scoped("a.tsp", "model Pet {\n  hit: string;\n", 1) == [0]
+    assert scoped("a.java", "model Pet {\n  hit\n}\n", 1) == []
+}

@@ -25,7 +25,7 @@ pub struct Grammar {
 pub fn Grammar.new(lang: Lang, own: Vec<OwnWord>) -> Grammar {
     let words: Map<str, Entry> = Map.new()
     if lang.engine == .Table {
-        for w in lang.words.split(" ") { if w.len() > 0 { set(mut words, w, keyword_group(w), false) } }
+        for w in lang.words.split(" ") { if w.len() > 0 { set(mut words, w, if in_list(lang.declares, w) { "keyword.declaration" } else { keyword_group(w) }, false) } }
         for w in LITERALS.split(" ") { set(mut words, w, "constant", false) }
     }
     if lang.engine == .Rich {

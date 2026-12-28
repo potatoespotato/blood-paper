@@ -6,10 +6,10 @@ namespace paper
 const MAX_CLIMB: u64 = 10_000
 /// Deeper lines count as this deep: a line of blanks may be the whole file.
 const MAX_INDENT: u64 = 400
-const SCOPED_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig lua c swift blood shell"
+const SCOPED_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig lua c swift blood shell typespec"
 /// These come before the word that tells what is declared.
 /// What is around a line in these is told by blocks. CSS and JSON have selectors and keys instead of declarations.
-const BLOCK_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig c swift blood css json"
+const BLOCK_LANGS: str = "python typescript javascript tsx jsx rust go java kotlin csharp zig c swift blood css json typespec"
 /// In these a method has no word of its own.
 const TYPED_LANGS: str = "java csharp c"
 /// They stand before brackets and a block too, but declare nothing.
@@ -24,6 +24,8 @@ const MODIFIERS: str = "pub priv public private protected internal export defaul
 const SCOPE_WORDS: str = "fn func fun function def class struct enum union interface trait impl extension protocol"
 /// Ordinary names in some languages, so a name or a text must follow.
 const LOOSE_WORDS: str = "layer service record mod module namespace object test"
+/// Ordinary names everywhere but in TypeSpec.
+const SPEC_WORDS: str = "model op scalar alias"
 /// Inside functions these would name every other statement.
 const TOP_WORDS: str = "const let var val type"
 
@@ -161,6 +163,7 @@ priv fn leads(text: str) -> bool {
 /// What a block with the head `text` holds, when the head declares something with a name.
 priv fn head_kind(id: str, text: str, kind: u8, top: bool, code: bool) -> Option<Holds> {
     let own = after_notes(text, id == "c")
+    if id == "typespec" && spec_declares(own) { return .Some(.Members) }
     let typed = in_list(TYPED_LANGS, id)
     if typed && kind == BRACE && !code && (id != "c" || own.contains("(")) && !type_word(own) && is_method(own) { return .Some(.Code) }
     // A word that comes before a bracket may be the name of a call.
@@ -336,7 +339,7 @@ priv fn Around.climb(mut a: Around, mut d: Doc, line: u64) {
         // The end of a header or of a block that goes on: what it belongs to is as deep as this line.
         if ")]}{".contains(text[0..text.floor_char_boundary(1)]) && text.byte(0) < 128 { bound = w + 1; continue }
         bound = w
-        found.push(Outer { line: i, depth: w, head: declares(text, w == 0), html: "" })
+        found.push(Outer { line: i, depth: w, head: declares(text, w == 0) || (d.lang.id == "typespec" && spec_declares(text)), html: "" })
     }
     a.levels.truncate(known)
     found.reverse()
@@ -401,6 +404,13 @@ priv fn is_note(g: Grammar, lx: Lx, text: str) -> bool {
 
 /// Whether `text`, a line without its indent, declares something that has a body. `top` is for lines at the left edge.
 pub fn declares(text: str, top: bool) -> bool { declared(text, top) is .Some(_) }
+
+/// Whether `text` declares something of TypeSpec that other languages have no word for.
+priv fn spec_declares(text: str) -> bool {
+    let at: u64 = if text.starts_with("internal ") { 9 } else { 0 }
+    let end = text.find_from(" ", at) ?? return false
+    end + 1 < text.len() && in_list(SPEC_WORDS, text[at..end]) && (is_letter(text.byte(end + 1)) || text.byte(end + 1) == '`')
+}
 
 /// The word that declares, and where the text after it begins.
 priv fn declared(text: str, top: bool) -> Option<(str, u64)> {

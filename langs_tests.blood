@@ -82,6 +82,19 @@ test "languages of the generic lexer" {
     assert lang_of_fence("postgres").id == "sql" && lang_of_fence("objective-c").id == "c"
 }
 
+test "typespec" {
+    assert id_of("main.tsp") == "typespec" && lang_of_fence("tsp").id == "typespec"
+    let model = html("typespec", "@route(\"/pets\") model Pet is Base {")
+    assert model.contains("t-keyword\">@route</span>") && model.contains("t-string\">&quot;/pets&quot;</span>")
+    assert model.contains("t-keyword-declaration\">model</span> <span class=\"t-type\">Pet</span>")
+    assert html("typespec", "#suppress \"a/b\" \"why\"").contains("<span class=\"t-info\">#suppress")
+    assert !html("typespec", "const a = #{ b: 1 };").contains("t-info")
+    // An apostrophe opens nothing, and a name in backticks is no keyword.
+    assert html("typespec", "a' op b").contains("t-keyword-declaration\">op</span>")
+    assert !html("typespec", "`model`: string").contains(">model<")
+    assert html("typespec", "\"\"\"\nmodel\n\"\"\" // x").contains("<span class=\"t-string\">model</span>")
+}
+
 test "translations" {
     let got = html("po", "#, fuzzy\n#: a.py:1\nmsgid \"Hi %(name)s, {n} 5%\"\nmsgstr[0] \"\"")
     assert got.contains("<span class=\"t-info\">#, fuzzy</span>")

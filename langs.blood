@@ -32,6 +32,8 @@ pub struct Lang {
 
     // The rest is for `Engine.Table`.
     pub words: str = "",
+    /// Those of `words` that declare something, besides the ones known for every language.
+    pub declares: str = "",
     /// Whether keywords match in any case, as in SQL.
     pub any_case: bool = false,
     /// Words that start a comment to the end of the line. `#` counts only after a space or at the line's start.
@@ -77,7 +79,7 @@ pub fn languages() -> Vec<Lang> {
             words: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var",
         },
         Lang {
-            id: "java", exts: "java scala groovy gradle dart tsp", block_open: "/*", block_close: "*/", raw_quote: "\"\"\"", word_start: "@",
+            id: "java", exts: "java scala groovy gradle dart", block_open: "/*", block_close: "*/", raw_quote: "\"\"\"", word_start: "@",
             words: "abstract as break case catch class const continue data default def do else enum extends final finally for if implements import in instanceof interface internal is namespace new object operator override package private protected public record return sealed static super switch synchronized this throw throws trait try using val var void volatile when while with yield async await",
         },
         Lang {
@@ -99,6 +101,12 @@ pub fn languages() -> Vec<Lang> {
         Lang {
             id: "proto", exts: "proto", fences: "protobuf", block_open: "/*", block_close: "*/",
             words: "syntax edition package import option message enum service rpc returns stream repeated optional required oneof map reserved extensions extend public weak double float int32 int64 uint32 uint64 sint32 sint64 fixed32 fixed64 sfixed32 sfixed64 bool string bytes",
+        },
+        Lang {
+            // A directive such as `#suppress` takes the whole line; `#{` and `#[` are values. A name may stand in backticks.
+            id: "typespec", exts: "tsp", comment: "// #suppress #deprecated", note: "#", block_open: "/*", block_close: "*/",
+            quotes: "\"`", raw_quote: "\"\"\"", word_start: "@", declares: "model op scalar alias dec",
+            words: "import using namespace model scalar op enum alias is interface union dec fn const init extends extern internal valueof typeof if else return void never unknown bytes numeric integer float int64 int32 int16 int8 uint64 uint32 uint16 uint8 safeint float64 float32 decimal decimal128 string plainDate plainTime utcDateTime offsetDateTime duration boolean",
         },
         Lang {
             id: "graphql", exts: "graphql gql graphqls", comment: "#", raw_quote: "\"\"\"", word_start: "@$$",

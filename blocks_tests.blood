@@ -116,6 +116,8 @@ test "colors by the index are those of the lexer, in every language with one" {
     check_far("a.swift", "let a = \"x \\(b) y\" /* a /* \" */ b */ // it's\n")
     check_far("a.toml", "a = \"x # y\" # it's\n")
     check_far("a.graphql", "\"\"\"\nit's a \" text\n\"\"\"\ntype A { b: C } # don't\n")
+    check_far("a.tsp", "#suppress \"a\" \"it's {\"\n@doc(\"\"\"\n  it's a \" {\n  \"\"\") model A { `b\"c`: string = \"\\\"}\"; d: #{ e: 1 } } // don't\n/* \" */\n")
+    check_far("a.tsp", "@doc(\"\"\"\n  it's a \" {\n  \"\"\") model A { `b\"c`: string = \"\\\"}\"; d: #{ e: 1 } } /* \" */\n")
     check_far("a.proto", "message A { string b = 1; } // it's\n/* \" */\n")
     check_far("a.tf", "a \"b\" { c = \"d\" } # it's\n/* \" */\n")
 }

@@ -145,7 +145,7 @@ priv fn resume_in(x: Index, g: Grammar, text: str, near: u64) -> Resume {
             QUOTE if lang.urls => if open == '"' { .Double } else { .Single },
             _ => .Normal,
         }
-        if spot.kind == URL { before = "url(" } else if mode == .Normal { before = text[from..from + if spot.kind == QUOTE || open == '#' { 1u64 } else { 2u64 }].clone() }
+        if spot.kind == URL { before = "url(" } else if mode == .Normal { before = if spot.kind == LINE { comment_word(lang, text, from) } else { text[from..from + if spot.kind == QUOTE { 1u64 } else { 2u64 }].clone() } }
         return Resume { at, lx: .Table { mode }, before, code: false }
     }
     let quote = if open == '\'' { "'" } else { "\"" }
@@ -159,6 +159,12 @@ priv fn resume_in(x: Index, g: Grammar, text: str, near: u64) -> Resume {
         _ => "",
     }
     Resume { at, lx: lx_fed(g, "$frames$feed"), before, code: false }
+}
+
+/// What opens the comment or the string to the end of the line at `at`. The first byte alone may open nothing, as in `#suppress`.
+priv fn comment_word(lang: Lang, text: str, at: u64) -> str {
+    for w in lang.comment.split(" ") { if w.len() > 0 && at + w.len() <= text.len() && std.bytes.of_str(text)[at..at + w.len()] == std.bytes.of_str(w) { return w.clone() } }
+    lang.line_string.clone()
 }
 
 /// Whether the text from `at` on, in code, begins with a division. At its start the lexer would take that for a regex.
