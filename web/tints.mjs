@@ -1,5 +1,6 @@
 /** Texts the user has given a color to. They belong to the tab and hold in every file, until it is closed. */
 import { html, signal } from './preact.mjs';
+import { t } from './i18n.mjs';
 
 /** How many colors there are: `MAX_TINTS` in highlights.blood, `.tint-N` in app.css. */
 export const TINTS = 6;
@@ -17,11 +18,11 @@ export function toggled(list, text) {
 
 /** Colors `text` or takes its color away. Returns what is wrong, if anything. */
 export function toggleTint(text) {
-  if (!text.trim()) return 'Сначала выделите текст';
-  if (text.includes('\n')) return 'Выделите текст в одной строке';
-  if (text.length > LONGEST) return `Выделите не больше ${LONGEST} символов`;
+  if (!text.trim()) return t('Select some text first');
+  if (text.includes('\n')) return t('Select text within one line');
+  if (text.length > LONGEST) return t('Select no more than {most} characters', { most: LONGEST });
   const next = toggled(tints.value, text);
-  if (!next) return `Все ${TINTS} цветов заняты: снимите один`;
+  if (!next) return t('All {count} colors are taken: remove one', { count: TINTS });
   tints.value = next;
   return '';
 }
@@ -34,5 +35,5 @@ export const tintParam = () => tints.value.some(Boolean) && { tints: JSON.string
 export function Tints() {
   if (!tints.value.some(Boolean)) return null;
   return html`<span class="tints">${tints.value.map((text, i) => text && html`
-    <span class=${`tint tint-${i}`} key=${i}><span title=${text}>${text}</span><button type="button" title="Снять цвет" aria-label="Снять цвет" onClick=${() => toggleTint(text)}>×</button></span>`)}</span>`;
+    <span class=${`tint tint-${i}`} key=${i}><span title=${text}>${text}</span><button type="button" title=${t('Remove the color')} aria-label=${t('Remove the color')} onClick=${() => toggleTint(text)}>×</button></span>`)}</span>`;
 }

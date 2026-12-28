@@ -1,5 +1,6 @@
 /** Highlighting rules: their list in the settings and the editor that makes one out of blocks. */
 import { html, useEffect, useSignal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { post } from './api.mjs';
 import { Dialog } from './picker.mjs';
 import { changePrefs, langs, prefs, root, ruleOpen, shown } from './state.mjs';
@@ -11,13 +12,13 @@ const TYPING_MS = 200;
 const TRIED = 100;
 
 /** The kinds of blocks the server knows, see `block_pattern` in highlights.blood. */
-export const KINDS = {
-  text: 'точный текст', words: 'одно из слов', number: 'число', date: 'дата', time: 'время', ip: 'IP-адрес', uuid: 'UUID',
-  path: 'путь или URL', word: 'слово', quoted: 'в кавычках', brackets: 'в скобках [ ]', any: 'любой текст', regex: 'свой regex',
-};
+const kinds = () => ({
+  text: t('exact text'), words: t('one of the words'), number: t('number'), date: t('date'), time: t('time'), ip: t('IP address'), uuid: 'UUID',
+  path: t('path or URL'), word: t('word'), quoted: t('in quotes'), brackets: t('in brackets [ ]'), any: t('any text'), regex: t('own regex'),
+});
 /** Kinds whose `text` is part of the rule; for the others it is only what stood in the sample. */
 const WRITTEN = ['text', 'words', 'regex'];
-const TONE_NAMES = { bad: 'красный', warn: 'жёлтый', ok: 'зелёный', 'accent-1': 'акцент 1', 'accent-2': 'акцент 2', 'accent-3': 'акцент 3', text: 'текст', 'text-mid': 'приглушённый', 'text-dim': 'бледный' };
+const toneNames = () => ({ bad: t('red'), warn: t('yellow'), ok: t('green'), 'accent-1': t('accent 1'), 'accent-2': t('accent 2'), 'accent-3': t('accent 3'), text: t('text'), 'text-mid': t('muted'), 'text-dim': t('pale') });
 
 const hasLook = (look) => Boolean(look && (look.color || look.bg || look.bold));
 
@@ -43,8 +44,8 @@ export function joined(blocks, i) {
 
 /** What a block says on its button. Blanks are shown, or a block of one space would look empty. */
 export function blockLabel({ kind, text = '' }) {
-  if (!WRITTEN.includes(kind)) return KINDS[kind] ?? kind;
-  if (!text) return KINDS[kind];
+  if (!WRITTEN.includes(kind)) return kinds()[kind] ?? kind;
+  if (!text) return kinds()[kind];
   return kind === 'words' ? text.trim().split(/\s+/).join(' | ') : text.replaceAll(' ', '␣').replaceAll('\t', '⇥');
 }
 
@@ -71,15 +72,15 @@ export function RuleList() {
   return html`
     <div class="rule-list">${rules.map((rule, i) => html`
       <div class="rule-row" key=${i}>
-        <input type="checkbox" aria-label="Включено" checked=${rule.on !== false} onChange=${(event) => save(rules.map((r, k) => (k === i ? { ...r, on: event.target.checked } : r)))} />
-        <button type="button" class="rule-name" title="Изменить правило" onClick=${() => { ruleOpen.value = { at: i }; }}>${rule.name || 'Без имени'}</button>
-        <span class="hint">${!rule.lang || rule.lang === '*' ? 'все языки' : rule.lang}</span>
-        <button type="button" class="btn" title="Выше" aria-label="Выше" disabled=${i === 0} onClick=${() => save(moved(rules, i, i - 1))}>↑</button>
-        <button type="button" class="btn" title="Ниже" aria-label="Ниже" disabled=${i === rules.length - 1} onClick=${() => save(moved(rules, i, i + 1))}>↓</button>
-        <button type="button" class="btn" title="Удалить правило" aria-label="Удалить правило" onClick=${() => save(rules.filter((_, k) => k !== i))}>×</button>
+        <input type="checkbox" aria-label=${t('On')} checked=${rule.on !== false} onChange=${(event) => save(rules.map((r, k) => (k === i ? { ...r, on: event.target.checked } : r)))} />
+        <button type="button" class="rule-name" title=${t('Change the rule')} onClick=${() => { ruleOpen.value = { at: i }; }}>${rule.name || t('No name')}</button>
+        <span class="hint">${!rule.lang || rule.lang === '*' ? t('all languages') : rule.lang}</span>
+        <button type="button" class="btn" title=${t('Move up')} aria-label=${t('Move up')} disabled=${i === 0} onClick=${() => save(moved(rules, i, i - 1))}>↑</button>
+        <button type="button" class="btn" title=${t('Move down')} aria-label=${t('Move down')} disabled=${i === rules.length - 1} onClick=${() => save(moved(rules, i, i + 1))}>↓</button>
+        <button type="button" class="btn" title=${t('Delete the rule')} aria-label=${t('Delete the rule')} onClick=${() => save(rules.filter((_, k) => k !== i))}>×</button>
       </div>`)}</div>
-    ${rules.length > 1 && html`<p class="hint">Нижнее правило перекрывает верхнее.</p>`}
-    <div><button type="button" class="btn" onClick=${() => { ruleOpen.value = { at: -1 }; }}>+ правило</button></div>`;
+    ${rules.length > 1 && html`<p class="hint">${t('A lower rule wins over a higher one.')}</p>`}
+    <div><button type="button" class="btn" onClick=${() => { ruleOpen.value = { at: -1 }; }}>${t('+ rule')}</button></div>`;
 }
 
 /** A color of the theme, or one of the user's own. */
@@ -88,18 +89,18 @@ function Tone({ label, value = '', set }) {
   return html`
     <label class="tone">${label}
       <select value=${own ? '#' : value} onChange=${(event) => set(event.target.value === '#' ? '#c05000' : event.target.value)}>
-        <option value="" selected=${!value}>нет</option>
-        ${TONES.map((tone) => html`<option key=${tone} value=${tone} selected=${tone === value}>${TONE_NAMES[tone]}</option>`)}
-        <option value="#" selected=${own}>свой…</option>
+        <option value="" selected=${!value}>${t('none')}</option>
+        ${TONES.map((tone) => html`<option key=${tone} value=${tone} selected=${tone === value}>${toneNames()[tone]}</option>`)}
+        <option value="#" selected=${own}>${t('own…')}</option>
       </select>
-      ${own && html`<input type="color" aria-label=${`${label}: свой цвет`} value=${value} onInput=${(event) => set(event.target.value)} />`}
+      ${own && html`<input type="color" aria-label=${t('{label}: own color', { label })} value=${value} onInput=${(event) => set(event.target.value)} />`}
     </label>`;
 }
 
 const Look = ({ look = {}, set }) => html`
-  <${Tone} label="цвет" value=${look.color} set=${(color) => set(having(look, 'color', color))} />
-  <${Tone} label="фон" value=${look.bg} set=${(bg) => set(having(look, 'bg', bg))} />
-  <label class="tone"><input type="checkbox" checked=${Boolean(look.bold)} onChange=${(event) => set(having(look, 'bold', event.target.checked))} /> жирный</label>`;
+  <${Tone} label=${t('color')} value=${look.color} set=${(color) => set(having(look, 'color', color))} />
+  <${Tone} label=${t('background')} value=${look.bg} set=${(bg) => set(having(look, 'bg', bg))} />
+  <label class="tone"><input type="checkbox" checked=${Boolean(look.bold)} onChange=${(event) => set(having(look, 'bold', event.target.checked))} /> ${t('bold')}</label>`;
 
 const lookStyle = (look) => ({ color: toneCss(look.color), background: toneCss(look.bg, true), fontWeight: look.bold ? 700 : '' });
 
@@ -149,63 +150,66 @@ export function RuleEditor({ at, sample: given = '' }) {
   };
   const say = () => {
     if (problem.value) return problem.value;
-    if (!blocks.length) return 'Вставьте строку и нажмите «Разобрать» или добавьте блок.';
-    if (result?.error) return `Ошибка${result.block < blocks.length ? ` в блоке ${result.block + 1}` : ''}: ${result.error}`;
-    if (!isVisible(rule.value)) return 'Задайте цвет, фон или жирный хотя бы одному блоку или всей строке.';
+    if (!blocks.length) return t('Paste a line and press “Split”, or add a block.');
+    if (result?.error) {
+      const { block: wrong, error } = result;
+      return wrong < blocks.length ? t('Error in block {block}: {error}', { block: wrong + 1, error }) : t('Error: {error}', { error });
+    }
+    if (!isVisible(rule.value)) return t('Give a color, a background or bold to a block or to the whole line.');
     return '';
   };
   return html`
-    <${Dialog} title=${at in prefs.value.highlights ? 'Правило подсветки' : 'Новое правило подсветки'} className="rule-dialog" onClose=${() => { ruleOpen.value = null; }}>
+    <${Dialog} title=${at in prefs.value.highlights ? t('Highlighting rule') : t('New highlighting rule')} className="rule-dialog" onClose=${() => { ruleOpen.value = null; }}>
       <div class="rule-line">
-        <input class="input rule-title" placeholder="Имя правила" aria-label="Имя правила" value=${rule.value.name} onInput=${(event) => change({ name: event.target.value })} />
-        <label class="tone">язык
+        <input class="input rule-title" placeholder=${t('Rule name')} aria-label=${t('Rule name')} value=${rule.value.name} onInput=${(event) => change({ name: event.target.value })} />
+        <label class="tone">${t('language')}
           <select value=${rule.value.lang} onChange=${(event) => change({ lang: event.target.value })}>
-            ${['*', ...langs.value.map((l) => l.id)].map((id) => html`<option key=${id} value=${id} selected=${id === rule.value.lang}>${id === '*' ? 'все языки' : id}</option>`)}
+            ${['*', ...langs.value.map((l) => l.id)].map((id) => html`<option key=${id} value=${id} selected=${id === rule.value.lang}>${id === '*' ? t('all languages') : id}</option>`)}
           </select>
         </label>
-        <label class="tone"><input type="checkbox" checked=${rule.value.case !== false} onChange=${(event) => change({ case: event.target.checked })} /> учитывать регистр</label>
+        <label class="tone"><input type="checkbox" checked=${rule.value.case !== false} onChange=${(event) => change({ case: event.target.checked })} /> ${t('match case')}</label>
       </div>
-      <h2>Строка-образец</h2>
+      <h2>${t('Sample line')}</h2>
       <div class="rule-line">
-        <input class="input rule-sample" placeholder="Вставьте строку целиком" aria-label="Строка-образец" autocomplete="off" spellcheck=${false} value=${sample.value}
+        <input class="input rule-sample" placeholder=${t('Paste a whole line')} aria-label=${t('Sample line')} autocomplete="off" spellcheck=${false} value=${sample.value}
           onInput=${(event) => { sample.value = event.target.value; }} onKeyDown=${(event) => { if (event.key === 'Enter' && sample.value) split(); }} />
-        <button type="button" class="btn" disabled=${!sample.value} title="Заменить блоки разобранной строкой" onClick=${split}>Разобрать</button>
+        <button type="button" class="btn" disabled=${!sample.value} title=${t('Replace the blocks with those of the line')} onClick=${split}>${t('Split')}</button>
       </div>
-      <h2>Блоки</h2>
+      <h2>${t('Blocks')}</h2>
       <div class="blocks">
         ${blocks.map((b, i) => html`
           <button type="button" key=${i} class=${`chip${result?.error && result.block === i ? ' wrong' : ''}${b.optional ? ' optional' : ''}${WRITTEN.includes(b.kind) ? '' : ' typed'}`}
-            aria-pressed=${String(i === chosen.value)} title=${`${KINDS[b.kind] ?? b.kind}${b.text ? `: ${b.text}` : ''}`} style=${lookStyle(b)} onClick=${() => { chosen.value = i; }}>${blockLabel(b)}</button>`)}
-        <button type="button" class="btn" title="Добавить блок после выбранного" onClick=${() => { const to = blocks.length ? chosen.value + 1 : 0; setBlocks(blocks.toSpliced(to, 0, { kind: 'any' }), to); }}>+ блок</button>
+            aria-pressed=${String(i === chosen.value)} title=${`${kinds()[b.kind] ?? b.kind}${b.text ? `: ${b.text}` : ''}`} style=${lookStyle(b)} onClick=${() => { chosen.value = i; }}>${blockLabel(b)}</button>`)}
+        <button type="button" class="btn" title=${t('Add a block after the chosen one')} onClick=${() => { const to = blocks.length ? chosen.value + 1 : 0; setBlocks(blocks.toSpliced(to, 0, { kind: 'any' }), to); }}>${t('+ block')}</button>
       </div>
       ${block && html`
         <div class="block-edit">
           <div class="rule-line">
-            <label class="tone">тип
+            <label class="tone">${t('type')}
               <select value=${block.kind} onChange=${(event) => setBlock({ ...block, kind: event.target.value })}>
-                ${Object.entries(KINDS).map(([kind, name]) => html`<option key=${kind} value=${kind} selected=${kind === block.kind}>${name}</option>`)}
+                ${Object.entries(kinds()).map(([kind, name]) => html`<option key=${kind} value=${kind} selected=${kind === block.kind}>${name}</option>`)}
               </select>
             </label>
-            ${WRITTEN.includes(block.kind) && html`<input class="input rule-text" aria-label="Текст блока" placeholder=${block.kind === 'words' ? 'ERROR WARN' : KINDS[block.kind]} autocomplete="off" spellcheck=${false}
+            ${WRITTEN.includes(block.kind) && html`<input class="input rule-text" aria-label=${t('Block text')} placeholder=${block.kind === 'words' ? 'ERROR WARN' : kinds()[block.kind]} autocomplete="off" spellcheck=${false}
               value=${block.text ?? ''} onInput=${(event) => setBlock({ ...block, text: event.target.value })} />`}
-            <label class="tone"><input type="checkbox" checked=${Boolean(block.optional)} onChange=${(event) => setBlock(having(block, 'optional', event.target.checked))} /> необязательный</label>
+            <label class="tone"><input type="checkbox" checked=${Boolean(block.optional)} onChange=${(event) => setBlock(having(block, 'optional', event.target.checked))} /> ${t('optional')}</label>
           </div>
           <div class="rule-line"><${Look} look=${block} set=${setBlock} /></div>
           <div class="rule-line">
-            <button type="button" class="btn" disabled=${chosen.value === 0} onClick=${() => setBlocks(moved(blocks, chosen.value, chosen.value - 1), chosen.value - 1)}>← влево</button>
-            <button type="button" class="btn" disabled=${chosen.value === blocks.length - 1} onClick=${() => setBlocks(moved(blocks, chosen.value, chosen.value + 1), chosen.value + 1)}>вправо →</button>
-            <button type="button" class="btn" disabled=${!canJoin(blocks, chosen.value)} title="Соединить со следующим блоком в точный текст" onClick=${() => setBlocks(joined(blocks, chosen.value))}>объединить</button>
-            <button type="button" class="btn" onClick=${() => setBlocks(blocks.toSpliced(chosen.value, 1))}>удалить</button>
+            <button type="button" class="btn" disabled=${chosen.value === 0} onClick=${() => setBlocks(moved(blocks, chosen.value, chosen.value - 1), chosen.value - 1)}>${t('← left')}</button>
+            <button type="button" class="btn" disabled=${chosen.value === blocks.length - 1} onClick=${() => setBlocks(moved(blocks, chosen.value, chosen.value + 1), chosen.value + 1)}>${t('right →')}</button>
+            <button type="button" class="btn" disabled=${!canJoin(blocks, chosen.value)} title=${t('Join with the next block into an exact text')} onClick=${() => setBlocks(joined(blocks, chosen.value))}>${t('join')}</button>
+            <button type="button" class="btn" onClick=${() => setBlocks(blocks.toSpliced(chosen.value, 1))}>${t('delete')}</button>
           </div>
         </div>`}
-      <div class="rule-line"><span>Вся строка:</span><${Look} look=${rule.value.line} set=${(line) => change({ line })} /></div>
-      <h2>Результат</h2>
+      <div class="rule-line"><span>${t('Whole line:')}</span><${Look} look=${rule.value.line} set=${(line) => change({ line })} /></div>
+      <h2>${t('Result')}</h2>
       <p class="rule-problem" role="status">${say()}</p>
       ${result && !result.error && html`
         <pre class="rule-regex">${result.regex}</pre>
-        ${inFile.p && html`<p class="hint">${`В файле ${path}: строк ${result.partial ? 'не меньше ' : ''}${result.lines.toLocaleString('ru')}`}</p>`}
+        ${inFile.p && html`<p class="hint">${result.partial ? t('Lines in {path}: at least {lines}', { path, lines: result.lines }) : t('Lines in {path}: {lines}', { path, lines: result.lines })}</p>`}
         <style>${rulesCss([rule.value], TRIED)}</style>
         <div class="rule-rows">${result.rows.map((row, i) => html`<div class="row" key=${i}><span class="ln">${result.nums[i]}</span><span dangerouslySetInnerHTML=${{ __html: row }}></span></div>`)}</div>`}
-      <div class="rule-line rule-end"><button type="button" class="btn" disabled=${!ready} onClick=${keep}>Сохранить</button></div>
+      <div class="rule-line rule-end"><button type="button" class="btn" disabled=${!ready} onClick=${keep}>${t('Save')}</button></div>
     <//>`;
 }

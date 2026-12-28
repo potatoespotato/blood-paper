@@ -42,11 +42,12 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Разворот minified-файлов | `pretty.blood`, `pretty_js.blood` | `docs/specs/minified.md` |
 | Запуск, сон, последние папки | `wake.blood`, `memory.blood`, `scripts/install.sh` | `docs/specs/launch.md` |
 | Место вкладки, показ файла | `web/state.mjs`, `web/view.mjs` | `docs/architecture.md` |
-| Клавиши | `web/app.mjs`, `web/motions.mjs` | `README.md` |
+| Клавиши | `web/app.mjs`, `web/motions.mjs` | `README.md`, `README.ru.md` |
 | Markdown | `markdown.blood` | `docs/architecture.md` |
 | HTML-страницы и доверие | `html.blood` | `docs/specs/html.md` |
 | Схемы: разбор и расстановка | `diagram.blood`, `scene.blood`, `layout.blood` и модули типов | `docs/specs/diagrams.md` |
 | Схемы: рисование и линии | `web/diagram.mjs`, `web/route.mjs`, `web/straighten.mjs` | `docs/specs/diagrams.md` |
+| Тексты интерфейса, перевод | `web/i18n.mjs` | `docs/decisions/0012-interface-language.md` |
 | Темы, шрифты, настройки | `web/theme.mjs`, `web/settings.mjs`, `fonts.blood` | `docs/api.md`, раздел `prefs` |
 
 ## Правила
@@ -71,7 +72,9 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 
 ## Стиль
 
-- Код и комментарии — на английском. Документация и тексты интерфейса — на русском.
+- Код и комментарии — на английском. Документация — на русском.
+- `README.md` — на английском, `README.ru.md` — на русском. Меняйте оба.
+- Текст интерфейса пишите по-английски через `t('…')`, русский перевод добавьте в `RU` (`web/i18n.mjs`).
 - Комментарий объясняет причину или контракт, а не пересказывает код.
 - Все модули Blood лежат в корне, в одном `namespace paper`. Тесты — рядом, в `*_tests.blood`.
 

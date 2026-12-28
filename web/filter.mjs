@@ -1,5 +1,6 @@
 /** The bar that leaves only some lines of a file on screen. The server picks the lines, see filter.blood. */
 import { html, effect, signal, untracked, useLayoutEffect, useRef } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { place, prefs, shown } from './state.mjs';
 import { tints } from './tints.mjs';
 
@@ -83,9 +84,9 @@ function Rules({ lang, chosen }) {
   const set = (at, on) => change({ rules: on ? [...chosen, at].sort((a, b) => a - b) : chosen.filter((r) => r !== at) });
   return html`
     <details class="menu">
-      <summary class="btn">правила${chosen.length > 0 && `: ${chosen.length}`} ▾</summary>
+      <summary class="btn">${t('rules')}${chosen.length > 0 && `: ${chosen.length}`} ▾</summary>
       <div class="menu-list">${rules.map(({ rule, at }) => html`
-        <label key=${at}><input type="checkbox" checked=${chosen.includes(at)} onChange=${(event) => set(at, event.target.checked)} /> ${rule.name || 'Без имени'}</label>`)}</div>
+        <label key=${at}><input type="checkbox" checked=${chosen.includes(at)} onChange=${(event) => set(at, event.target.checked)} /> ${rule.name || t('No name')}</label>`)}</div>
     </details>`;
 }
 
@@ -100,24 +101,24 @@ function Bar({ info }) {
     // The keys of the text work again.
     input.current.blur();
   };
-  const count = info.filter && `${info.kept.toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}${info.partial ? ' · просмотрена часть файла' : ''}`;
+  const count = info.filter && t('{kept} of {lines}', { kept: info.kept, lines: info.lines }) + (info.partial ? ` · ${t('only a part of the file was looked through')}` : '');
   return html`
-    <div class="filter-bar" role="group" aria-label="Фильтр строк">
-      <input class="input" type="search" placeholder="Строки с текстом" aria-label="Строки с текстом" autocomplete="off" spellcheck=${false} ref=${input}
+    <div class="filter-bar" role="group" aria-label=${t('Line filter')}>
+      <input class="input" type="search" placeholder=${t('Lines with the text')} aria-label=${t('Lines with the text')} autocomplete="off" spellcheck=${false} ref=${input}
         value=${now.q} onInput=${(event) => change({ q: event.target.value }, TYPING_MS)} onKeyDown=${leave} />
-      <${Toggle} label="Aa" title="Учитывать регистр" on=${now.case} set=${(on) => change({ case: on })} />
-      <${Toggle} label="W" title="Слово целиком" on=${now.word} set=${(word) => change({ word })} />
+      <${Toggle} label="Aa" title=${t('Match case')} on=${now.case} set=${(on) => change({ case: on })} />
+      <${Toggle} label="W" title=${t('Whole word')} on=${now.word} set=${(word) => change({ word })} />
       <${Rules} lang=${info.lang} chosen=${now.rules} />
-      <${Toggle} label="цвета" title="Строки с текстом, выделенным цветом (c)" on=${now.tints} set=${(on) => change({ tints: on })} />
-      <${Toggle} label="метки" title="Строки с меткой (m)" on=${now.marks} set=${(on) => change({ marks: on })} />
-      <label class="tone">рядом
-        <select disabled=${now.hide} title="Сколько строк показать вокруг каждой подходящей" onChange=${(event) => change({ near: Number(event.target.value) })}>
+      <${Toggle} label=${t('colors')} title=${t('Lines with colored text (c)')} on=${now.tints} set=${(on) => change({ tints: on })} />
+      <${Toggle} label=${t('marks')} title=${t('Lines with a mark (m)')} on=${now.marks} set=${(on) => change({ marks: on })} />
+      <label class="tone">${t('around')}
+        <select disabled=${now.hide} title=${t('How many lines to show around each one that fits')} onChange=${(event) => change({ near: Number(event.target.value) })}>
           ${NEAR.map((n) => html`<option key=${n} value=${n} selected=${n === now.near}>${n}</option>`)}
         </select>
       </label>
-      <label class="tone"><input type="checkbox" checked=${now.hide} onChange=${(event) => change({ hide: event.target.checked })} /> скрыть подходящие</label>
+      <label class="tone"><input type="checkbox" checked=${now.hide} onChange=${(event) => change({ hide: event.target.checked })} /> ${t('hide the lines that fit')}</label>
       <span class="filter-count" role="status">${count}</span>
-      <button type="button" class="btn" title="Показать весь файл (f)" aria-label="Закрыть фильтр" onClick=${toggleFilter}>×</button>
+      <button type="button" class="btn" title=${t('Show the whole file (f)')} aria-label=${t('Close the filter')} onClick=${toggleFilter}>×</button>
     </div>`;
 }
 

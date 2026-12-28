@@ -1,5 +1,6 @@
 /** Marked lines of the file on screen. The server keeps them, see marks.blood. */
 import { html, signal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { post } from './api.mjs';
 import { ask, root } from './state.mjs';
 
@@ -46,17 +47,17 @@ export function nextMark(lines, from, back) {
 function setMarks(lines) {
   const mine = file;
   marks.value = lines;
-  saving = saving.then(() => post('/api/marks', { lines }, mine)).then((answer) => { if (marks.value === lines) take(mine, answer); return ''; }, (error) => `Метки не сохранены: ${error.message}`);
+  saving = saving.then(() => post('/api/marks', { lines }, mine)).then((answer) => { if (marks.value === lines) take(mine, answer); return ''; }, (error) => t('Marks are not saved: {error}', { error: error.message }));
   return saving;
 }
 
 export function toggleMark(line) {
   const lines = toggledLine(marks.value, line);
-  return lines.length > MOST ? `В файле не больше ${MOST} меток` : setMarks(lines);
+  return lines.length > MOST ? t('A file has no more than {most} marks', { most: MOST }) : setMarks(lines);
 }
 
 export function Marks() {
   const { length } = marks.value;
   if (!length) return null;
-  return html`<span title="F2 — следующая, Shift+F2 — предыдущая">меток: ${length} <button type="button" class="btn" onClick=${() => setMarks([])}>снять все</button></span>`;
+  return html`<span title=${t('F2 for the next one, Shift+F2 for the previous one')}>${t('marks: {count}', { count: length })} <button type="button" class="btn" onClick=${() => setMarks([])}>${t('remove all')}</button></span>`;
 }

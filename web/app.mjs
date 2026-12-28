@@ -1,4 +1,5 @@
 import { html, effect, render, signal } from './preact.mjs';
+import { language, pickLanguage, t } from './i18n.mjs';
 import { chooseLang } from './langs.mjs';
 import { start as startEvents } from './events.mjs';
 import { FilterBar, filterOpen, toggleFilter } from './filter.mjs';
@@ -18,16 +19,16 @@ import { LayoutNote, PageBar, SourceButton, View, codeOnScreen, goToLine, isShee
 
 function Top() {
   const { path, query } = shown.value;
-  const where = query ? (query.p ? `поиск в ${query.p}` : 'поиск по проекту') : path;
+  const where = query ? (query.p ? t('search in {path}', { path: query.p }) : t('search in the project')) : path;
   return html`
     <header class="top">
-      <button class="btn" title="Файлы (Ctrl+B)" onClick=${toggleFiles}>files</button>
+      <button class="btn" title=${t('Files (Ctrl+B)')} onClick=${toggleFiles}>files</button>
       <span class="crumb">${where}</span>
       <${SearchForm} step=${stepMatch} />
       <${PageBar} />
       <${SourceButton} />
       ${path && html`<a class="btn" target="_blank" rel="noopener" href=${rawUrl(path)}>raw</a>`}
-      <button class="btn" title="Настройки (,)" onClick=${openSettings}>prefs</button>
+      <button class="btn" title=${t('Settings (,)')} onClick=${openSettings}>prefs</button>
     </header>`;
 }
 
@@ -41,9 +42,9 @@ function Status() {
   const { info, coded } = shown.value;
   return html`
     <footer class="status">
-      ${coded && !isSheet(info) && html`<button class="btn" title="Сменить язык подсветки" onClick=${chooseLang}>${info.lang || 'text'}</button>
-        <button class="btn" title="Правило подсветки из выделенной строки" onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>+ правило</button>
-        <button class="btn" title="Показать только нужные строки (f)" aria-pressed=${String(filterOpen.value)} onClick=${toggleFilter}>фильтр</button>`}
+      ${coded && !isSheet(info) && html`<button class="btn" title=${t('Change the highlighting language')} onClick=${chooseLang}>${info.lang || 'text'}</button>
+        <button class="btn" title=${t('Highlighting rule from the selected line')} onMouseDown=${(event) => event.preventDefault()} onClick=${ruleFromSelection}>${t('+ rule')}</button>
+        <button class="btn" title=${t('Show only the lines you need (f)')} aria-pressed=${String(filterOpen.value)} onClick=${toggleFilter}>${t('filter')}</button>`}
       <span>${status.value}</span>
       <${LayoutNote} />
       ${coded && html`<${Marks} /><${Tints} />`}
@@ -99,6 +100,7 @@ dark.addEventListener('change', () => { systemDark.value = dark.matches; });
 
 await load();
 effect(() => { systemDark.value; applyPrefs(prefs.value); });
+effect(() => { document.documentElement.lang = language.value = pickLanguage(prefs.value.language, navigator.languages); });
 render(html`<${App} />`, document.body);
 start();
 startEvents();

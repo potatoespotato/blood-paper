@@ -1,5 +1,6 @@
 /** Chooses the folder to view: one seen before, or any other by walking through folders or typing a path. */
 import { html, useEffect, useRef, useSignal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { api } from './api.mjs';
 import { Dialog } from './picker.mjs';
 import { folders, foldersOpen, go, loadFolders, placeIn, root } from './state.mjs';
@@ -52,7 +53,7 @@ export function Folders() {
     } catch (error) {
       if (mine !== own.asked) return;
       at.value = { path: '', up: '', dirs: [] };
-      wrong.value = 'Такой папки нет';
+      wrong.value = t('There is no such folder');
     }
   };
   useEffect(() => {
@@ -108,19 +109,19 @@ export function Folders() {
       <span>${row.label ?? nameOf(row.path)}</span><span class="hint">${row.open ? row.path : ''}</span>
     </div>`;
   return html`
-    <${Dialog} title="Папка" className="pick-dialog folder-dialog" outside onClose=${() => { foldersOpen.value = false; }}>
-      <input class="input" type="search" placeholder="Имя или путь: ~/code/" aria-label="Папка" autocomplete="off" spellcheck=${false} ref=${input}
+    <${Dialog} title=${t('Folder')} className="pick-dialog folder-dialog" outside onClose=${() => { foldersOpen.value = false; }}>
+      <input class="input" type="search" placeholder=${t('Name or path: ~/code/')} aria-label=${t('Folder')} autocomplete="off" spellcheck=${false} ref=${input}
         value=${text.value} onInput=${typed} onKeyDown=${keys} />
       <div class="pick-bar">
         <span class="hint" title=${at.value.path}>${wrong.value || at.value.path}</span>
-        <button type="button" class="btn" disabled=${!at.value.path} onClick=${() => open(at.value.path)}>Открыть ${at.value.path && nameOf(at.value.path)}</button>
+        <button type="button" class="btn" disabled=${!at.value.path} onClick=${() => open(at.value.path)}>${t('Open {name}', { name: at.value.path && nameOf(at.value.path) })}</button>
       </div>
       <div class="pick-list" role="listbox" ref=${list}>
-        ${recent.length > 0 && html`<div class="pick-title">недавние</div>`}
+        ${recent.length > 0 && html`<div class="pick-title">${t('recent')}</div>`}
         ${rows.slice(0, recent.length).map(line)}
-        ${rows.length > recent.length && html`<div class="pick-title">${`в ${at.value.path}`}</div>`}
+        ${rows.length > recent.length && html`<div class="pick-title">${t('in {path}', { path: at.value.path })}</div>`}
         ${rows.slice(recent.length).map((row, i) => line(row, i + recent.length))}
       </div>
-      <p class="hint pick-foot">Enter — войти в папку. Enter без выбранной строки — открыть её.</p>
+      <p class="hint pick-foot">${t('Enter goes into a folder. Enter with no row chosen opens it.')}</p>
     <//>`;
 }

@@ -1,4 +1,5 @@
 /** Draws diagrams the server has read and placed. Blocks can be dragged; only lines and frames follow them. */
+import { t } from './i18n.mjs';
 import { drag } from './drag.mjs';
 import { push } from './push.mjs';
 import { jump, slide, splat, wobble } from './slime.mjs';
@@ -145,12 +146,12 @@ class Board {
     };
     this.bar = el('div', 'board-bar');
     this.bar.append(
-      button('−', 'Мельче', () => this.zoom(1 / 1.25)),
-      button('+', 'Крупнее (Ctrl + колесо)', () => this.zoom(1.25)),
-      button('вписать', 'Показать целиком', () => this.fit()),
-      button('сброс', 'Вернуть блоки на место', () => { this.onReset?.(); this.fit(); }),
-      button('код', 'Исходный текст', () => { code.hidden = !code.hidden; this.el.hidden = !code.hidden; if (!this.el.hidden) this.fit(); }),
-      button('⛶', 'На весь экран', () => { if (document.fullscreenElement) document.exitFullscreen(); else host.requestFullscreen(); }),
+      button('−', t('Zoom out'), () => this.zoom(1 / 1.25)),
+      button('+', t('Zoom in (Ctrl + wheel)'), () => this.zoom(1.25)),
+      button(t('fit'), t('Show the whole diagram'), () => this.fit()),
+      button(t('reset'), t('Put the blocks back'), () => { this.onReset?.(); this.fit(); }),
+      button(t('code'), t('Source text'), () => { code.hidden = !code.hidden; this.el.hidden = !code.hidden; if (!this.el.hidden) this.fit(); }),
+      button('⛶', t('Full screen'), () => { if (document.fullscreenElement) document.exitFullscreen(); else host.requestFullscreen(); }),
     );
     this.el.append(this.world);
     host.replaceChildren(this.bar, this.el, code);
@@ -877,9 +878,9 @@ function graph(board, data) {
   // The button only shows where it changes something.
   const sides3 = data.edges.flatMap((e) => [`${e.from} out`, `${e.to} in`]);
   if (grid && sides3.some((s) => sides3.filter((o) => o === s).length >= BUS_FROM)) {
-    const toggle = el('button', 'btn', 'шины');
+    const toggle = el('button', 'btn', t('buses'));
     toggle.type = 'button';
-    toggle.title = 'Собирать линии одного блока вместе';
+    toggle.title = t('Bring the lines of one block together');
     toggle.setAttribute('aria-pressed', 'true');
     toggle.onclick = () => { merge = !merge; toggle.setAttribute('aria-pressed', String(merge)); draw(); };
     board.bar.prepend(toggle);

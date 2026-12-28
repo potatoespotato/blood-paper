@@ -1,5 +1,6 @@
 /** What a rendered page needs after its HTML is in place: links, anchors and sizes. */
 import { showDiagrams } from './diagram.mjs';
+import { t } from './i18n.mjs';
 import { addHandles } from './resize.mjs';
 import { changePrefs, linkTo, prefs, rawUrl, root } from './state.mjs';
 
@@ -7,6 +8,16 @@ const setWidth = (node, width) => {
   node.classList.toggle('sized', width > 0);
   node.style.setProperty('--w', `${width}px`);
 };
+
+/** Why the server could not read a diagram, see `push_diagram` in markdown.blood. */
+export function whyNot({ why, what }) {
+  switch (why) {
+    case 'line': return t('line {what} is not understood', { what });
+    case 'type': return t('the type “{what}” is not drawn yet', { what });
+    case 'empty': return t('the diagram is empty');
+    default: return t('the diagram is too tangled');
+  }
+}
 
 /** What `addHandles` needs to remember the size of `name` in a file. */
 function sizeStore(path, name) {
@@ -58,6 +69,7 @@ export function makePart(sheet, html, path, ids) {
 
 /** Diagrams measure themselves, so this waits until the part is on screen. */
 export function enliven(box, sheet, path) {
+  for (const note of box.querySelectorAll('.diagram-note[data-why]')) note.textContent = whyNot(note.dataset);
   showDiagrams(box);
   const all = [...sheet.querySelectorAll('.diagram')];
   for (const host of box.querySelectorAll('.diagram')) {

@@ -16,6 +16,8 @@ export const FONT_PRESETS = {
 };
 
 export const DEFAULTS = {
+  /** Of the interface: 'auto' follows the browser, or an id from i18n.mjs. */
+  language: 'auto',
   theme: 'light', followSystem: false, themeLight: 'light', themeDark: 'dark',
   fontUi: '', fontProse: '', fontHeading: '', fontMono: '', fontFallbacks: {},
   /** In pixels, each on its own; the heading one is for `h1`, the other levels keep their proportion to it. */

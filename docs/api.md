@@ -176,6 +176,7 @@ JSON-объект. Строка видна, если верно хотя бы о
 
 | Ключ | Значение |
 |---|---|
+| `language` | язык интерфейса: `auto` — как в браузере, `en` или `ru`; список — `LANGUAGES` в `web/i18n.mjs` |
 | `theme` | тема; список — `THEMES` в `web/theme.mjs` |
 | `followSystem`, `themeLight`, `themeDark` | тема по системе и пара тем для неё |
 | `fontUi`, `fontProse`, `fontHeading`, `fontMono` | шрифты; `""` — шрифт темы |

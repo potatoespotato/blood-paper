@@ -2,6 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { language } from './i18n.mjs';
+
+language.value = 'ru';
 
 class Element {
   constructor(tag) { Object.assign(this, { tag, className: '', style: {}, dataset: {}, children: [], attributes: {}, on: {}, hidden: false, clientWidth: 1000, clientHeight: 600 }); }

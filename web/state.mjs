@@ -1,5 +1,6 @@
 /** What this tab knows. The address stays the same; the place in the project lives here and in the browser's history. */
 import { batch, computed, signal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { api, post } from './api.mjs';
 import { DEFAULTS, readPrefs } from './theme.mjs';
 
@@ -135,7 +136,7 @@ export function changePrefs(patch) {
 export function savePrefs() {
   clearTimeout(saveTimer);
   saving = saving.then(async () => {
-    try { await post('/api/prefs', prefs.value); } catch (error) { status.value = `Настройки не сохранены: ${error.message}`; }
+    try { await post('/api/prefs', prefs.value); } catch (error) { status.value = t('Settings are not saved: {error}', { error: error.message }); }
   });
   return saving;
 }

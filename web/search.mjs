@@ -1,5 +1,6 @@
 /** Search over the text of the project: the form in the header and the excerpts it finds. */
 import { html, effect, signal, untracked, useLayoutEffect, useSignal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { ask, go, place, rowHeight, shown, status } from './state.mjs';
 import { rowHtml } from './vlist.mjs';
 
@@ -48,13 +49,13 @@ export function SearchForm({ step }) {
       onClick=${() => { form[key].value = !form[key].value; if (untracked(() => shown.value.query)) submit(); }}>${label}</button>`;
   return html`
     <form class="find" onSubmit=${(event) => { event.preventDefault(); submit(); }}>
-      <input class="input" type="search" placeholder="Поиск по тексту (Ctrl+Shift+F)" autocomplete="off" spellcheck=${false}
+      <input class="input" type="search" placeholder=${t('Search text (Ctrl+Shift+F)')} autocomplete="off" spellcheck=${false}
         ref=${(el) => { if (el) input = el; }} value=${form.q.value} onInput=${(event) => { form.q.value = event.target.value; }} />
-      ${option('case', 'Aa', 'Учитывать регистр')}
-      ${option('word', 'W', 'Слово целиком')}
-      ${option('here', 'в файле', 'Только этот файл (Ctrl+F)')}
-      <button class="btn" type="button" title="Предыдущее совпадение в файле (Shift+F3)" aria-label="Предыдущее совпадение" disabled=${!shown.value.coded} onClick=${() => step(true)}>↑</button>
-      <button class="btn" type="button" title="Следующее совпадение в файле (F3)" aria-label="Следующее совпадение" disabled=${!shown.value.coded} onClick=${() => step(false)}>↓</button>
+      ${option('case', 'Aa', t('Match case'))}
+      ${option('word', 'W', t('Whole word'))}
+      ${option('here', t('in file'), t('Only this file (Ctrl+F)'))}
+      <button class="btn" type="button" title=${t('Previous match in the file (Shift+F3)')} aria-label=${t('Previous match')} disabled=${!shown.value.coded} onClick=${() => step(true)}>↑</button>
+      <button class="btn" type="button" title=${t('Next match in the file (F3)')} aria-label=${t('Next match')} disabled=${!shown.value.coded} onClick=${() => step(false)}>↓</button>
     </form>`;
 }
 
@@ -100,10 +101,10 @@ function Hunk({ file, hunk, source, open }) {
   return html`
     <div class="hunk">
       ${scope.length > 0 && html`<div class="rows scope" data-lang=${file.lang} style=${lines}>${scope.map(({ line, html: text }) => row(line, text, 'row'))}</div>`}
-      ${from > 0 && html`<button type="button" class="more" disabled=${busy.value} onClick=${up}>↑ ещё</button>`}
+      ${from > 0 && html`<button type="button" class="more" disabled=${busy.value} onClick=${up}>${t('↑ more')}</button>`}
       <div class="rows" data-lang=${file.lang} style=${lines}>
         ${rows.map((text, k) => row(from + k, text, hunk.hits.includes(from + k) ? 'row hit' : 'row'))}
       </div>
-      ${to < file.lines && html`<button type="button" class="more" disabled=${busy.value} onClick=${down}>↓ ещё</button>`}
+      ${to < file.lines && html`<button type="button" class="more" disabled=${busy.value} onClick=${down}>${t('↓ more')}</button>`}
     </div>`;
 }

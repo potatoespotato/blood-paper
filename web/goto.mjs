@@ -1,5 +1,6 @@
 /** Asks for the number of a line and goes there. */
 import { html, useLayoutEffect, useRef } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { Dialog } from './picker.mjs';
 import { lineOpen, shown } from './state.mjs';
 
@@ -18,9 +19,9 @@ export function GoToLine({ go }) {
     go(line);
   };
   return html`
-    <${Dialog} title="Строка" className="line-dialog" outside onClose=${() => { lineOpen.value = false; }}>
+    <${Dialog} title=${t('Line')} className="line-dialog" outside onClose=${() => { lineOpen.value = false; }}>
       <form onSubmit=${submit}>
-        <input class="input" inputmode="numeric" autocomplete="off" aria-label="Номер строки" placeholder=${`1–${shown.value.info?.lines ?? 1}`} ref=${input} />
+        <input class="input" inputmode="numeric" autocomplete="off" aria-label=${t('Line number')} placeholder=${`1–${shown.value.info?.lines ?? 1}`} ref=${input} />
       </form>
     <//>`;
 }

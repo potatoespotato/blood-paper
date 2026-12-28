@@ -91,7 +91,7 @@ test "classes, members and relations" {
 }
 
 test "the note names a kind that is not drawn, safely" {
-    assert render_diagram("zenuml\ntitle x").contains("«zenuml»")
+    assert render_diagram("zenuml\ntitle x").contains("data-why=\"type\" data-what=\"zenuml\"")
     assert !render_diagram("<img/src=x>\n").contains("<img")
 }
 
@@ -109,7 +109,9 @@ test "a diagram file is drawn whole, or shown with the reason" {
     assert kind_of("a/b.mmd") == "diagram"
     assert render_diagram("graph TD\nA[\"<b>x</b> & y\"] --> B").starts_with("<div class=\"diagram\" data-diagram=")
     let bad = render_diagram("graph TD\nA --> [<script>")
-    assert bad.contains("diagram-note") && !bad.contains("<script>")
+    assert bad.contains("diagram-note\" data-why=\"line\" data-what=\"2\"") && !bad.contains("<script>")
+    assert render_diagram("").contains("data-why=\"empty\" data-what=\"\"")
+    assert render_diagram("no\"such\nA").contains("data-why=\"type\"") && !render_diagram("no\"such\nA").contains("no\"such\" ")
 }
 
 test "broken text never stops the server" {

@@ -1,24 +1,25 @@
 import { html, signal, useRef, useSignal } from './preact.mjs';
+import { LANGUAGES, t } from './i18n.mjs';
 import { FontField } from './fonts.mjs';
 import { Dialog } from './picker.mjs';
 import { RuleList } from './rules.mjs';
 import { changePrefs, langs, prefs, settingsOpen } from './state.mjs';
 import { FONT_PRESETS, GROUPS, THEMES, TOKENS, currentTheme, validGroup } from './theme.mjs';
 
-const SAMPLE = `<span class="t-comment"># пример</span>
+const sampleHtml = () => `<span class="t-comment"># ${t('sample')}</span>
 <span class="t-keyword t-keyword-import">import</span> asyncio
 <span class="t-keyword t-keyword-async">async</span> <span class="t-keyword t-keyword-declaration">def</span> <span class="t-function">load</span><span class="t-punctuation">(</span>n<span class="t-punctuation">:</span> <span class="t-type">Item</span><span class="t-punctuation">):</span>
     <span class="t-keyword t-keyword-control">if</span> n <span class="t-operator">==</span> <span class="t-number">42</span><span class="t-punctuation">:</span>
         <span class="t-keyword t-keyword-control">return</span> <span class="t-keyword t-keyword-async">await</span> <span class="t-function">get</span><span class="t-punctuation">(</span><span class="t-string">"x"</span><span class="t-punctuation">)</span>`;
 
-const FONTS = [
-  ['fontUi', 'Шрифт интерфейса', 'files · поиск · настройки 0123'],
-  ['fontProse', 'Шрифт текста', 'Аа Бб 123 — текст для долгого чтения. The quick brown fox.'],
-  ['fontHeading', 'Шрифт заголовков', 'Заголовок раздела — Section Title'],
-  ['fontMono', 'Шрифт кода', 'const x = 42; // il1 O0 => !='],
+const fonts = () => [
+  ['fontUi', t('Interface font'), t('files · search · settings 0123')],
+  ['fontProse', t('Text font'), t('Aa Bb 123 — text for long reading. The quick brown fox.')],
+  ['fontHeading', t('Heading font'), t('Section Title')],
+  ['fontMono', t('Code font'), 'const x = 42; // il1 O0 => !='],
 ];
 
-const SLEEP = [['5', 'через 5 минут'], ['15', 'через 15 минут'], ['60', 'через час'], ['0', 'не засыпать']];
+const sleeps = () => [['5', t('after 5 minutes')], ['15', t('after 15 minutes')], ['60', t('after an hour')], ['0', t('never')]];
 
 /** The language whose colors are shown, and whether they are for the current theme only. */
 const lang = signal('python');
@@ -81,7 +82,7 @@ const Color = ({ label, value, own, set, child }) => html`
   <div class=${child ? 'color child' : 'color'}>
     <span>${label}</span>
     <input type="color" aria-label=${label} value=${value} onInput=${(event) => set(event.target.value)} />
-    <button type="button" class="undo" hidden=${!own} onClick=${() => set(undefined)}>сброс</button>
+    <button type="button" class="undo" hidden=${!own} onClick=${() => set(undefined)}>${t('reset')}</button>
   </div>`;
 
 function ThemeColors() {
@@ -114,9 +115,9 @@ function SyntaxColors() {
   };
   const own = ['*', id].flatMap((l) => Object.values(words[l] ?? {}));
   return html`
-    <${Select} label="Язык" value=${id} options=${['*', ...langs.value.map((l) => l.id)].map((v) => [v, v === '*' ? 'все языки' : v])} pick=${(value) => { lang.value = value; }} />
-    <${Check} label=${`Только для темы ${theme}`} checked=${onlyTheme.value} pick=${(on) => { onlyTheme.value = on; }} />
-    <pre data-lang=${id} dangerouslySetInnerHTML=${{ __html: SAMPLE }}></pre>
+    <${Select} label=${t('Language')} value=${id} options=${['*', ...langs.value.map((l) => l.id)].map((v) => [v, v === '*' ? t('all languages') : v])} pick=${(value) => { lang.value = value; }} />
+    <${Check} label=${t('Only for the theme {theme}', { theme })} checked=${onlyTheme.value} pick=${(on) => { onlyTheme.value = on; }} />
+    <pre data-lang=${id} dangerouslySetInnerHTML=${{ __html: sampleHtml() }}></pre>
     <div class="colors">${groupsWith(own).map((group) => html`
       <${Color} key=${group} label=${group} child=${group.includes('.')} value=${groupColor(id, group)} own=${map[id]?.[group]} set=${(value) => set(group, value)} />`)}</div>
     <${OwnWords} key=${id} id=${id} />`;
@@ -145,17 +146,17 @@ function OwnWords({ id }) {
     setTimeout(() => box.current.lastElementChild.querySelector('input').focus());
   };
   return html`
-    <p class="hint">${`Свои слова (${id === '*' ? 'все языки' : id}): имя получает цвет группы, кроме строк и комментариев.`}</p>
+    <p class="hint">${t('Own words ({lang}): a name gets the color of its group, except in strings and comments.', { lang: id === '*' ? t('all languages') : id })}</p>
     <datalist id="groups">${GROUPS.map((group) => html`<option key=${group} value=${group} />`)}</datalist>
     <div class="own-words" ref=${box}>${rows.value.map((row) => html`
       <div class="own-row" key=${row.key}>
         ${field(row, 'words', 'self cls', (text) => text.split(/[\s,]+/).join(' '))}
         →
         ${field(row, 'group', 'variable.self', (text) => text.toLowerCase(), { list: 'groups' })}
-        <button type="button" class="btn" title="Убрать слова" aria-label="Убрать слова" onClick=${() => update(rows.value.filter((r) => r !== row))}>×</button>
-        <span class="hint" hidden=${!row.group || validGroup(row.group)}>Группа начинается с известной: variable.self</span>
+        <button type="button" class="btn" title=${t('Remove the words')} aria-label=${t('Remove the words')} onClick=${() => update(rows.value.filter((r) => r !== row))}>×</button>
+        <span class="hint" hidden=${!row.group || validGroup(row.group)}>${t('A group starts with a known one: variable.self')}</span>
       </div>`)}</div>
-    <div><button type="button" class="btn" onClick=${add}>+ слова</button></div>`;
+    <div><button type="button" class="btn" onClick=${add}>${t('+ words')}</button></div>`;
 }
 
 function Wrap() {
@@ -166,9 +167,9 @@ function Wrap() {
     event.target.value = prefs.value.wrap || '';
   };
   return html`
-    <${Group} label="Перенос кода">
-      <${Chips} values=${['выкл', '80', '100', '120']} current=${wrap ? String(wrap) : 'выкл'} pick=${(value) => changePrefs({ wrap: Number(value) || 0 })} />
-      <input type="number" class="input" min="20" max="400" placeholder="своё" aria-label="Символов в строке" value=${wrap || ''} onChange=${other} />
+    <${Group} label=${t('Code wrapping')}>
+      <${Chips} values=${[t('off'), '80', '100', '120']} current=${wrap ? String(wrap) : t('off')} pick=${(value) => changePrefs({ wrap: Number(value) || 0 })} />
+      <input type="number" class="input" min="20" max="400" placeholder=${t('own')} aria-label=${t('Characters in a line')} value=${wrap || ''} onChange=${other} />
     <//>`;
 }
 
@@ -176,9 +177,9 @@ function Trusted() {
   const { trusted } = prefs.value;
   if (!trusted.length) return null;
   return html`
-    <h2>Доверенные каталоги HTML</h2>
+    <h2>${t('Trusted HTML folders')}</h2>
     ${trusted.map((dir) => html`
-      <${Group} key=${dir} label=${dir}><button type="button" class="undo" onClick=${() => changePrefs({ trusted: trusted.filter((t) => t !== dir) })}>убрать</button><//>`)}`;
+      <${Group} key=${dir} label=${dir}><button type="button" class="undo" onClick=${() => changePrefs({ trusted: trusted.filter((t) => t !== dir) })}>${t('remove')}</button><//>`)}`;
 }
 
 export function Settings() {
@@ -186,30 +187,32 @@ export function Settings() {
   const themes = THEMES.map((theme) => [theme, theme]);
   const preset = Object.keys(FONT_PRESETS).find((name) => Object.entries(FONT_PRESETS[name]).every(([key, font]) => now[key] === font));
   return html`
-    <${Dialog} title="Настройки" onClose=${() => { settingsOpen.value = false; }}>
+    <${Dialog} title=${t('Settings')} onClose=${() => { settingsOpen.value = false; }}>
       <form method="dialog">
-        <h2>Тема</h2>
+        <h2>${t('Language')}</h2>
+        <${Select} label=${t('Interface')} value=${now.language} options=${[['auto', t('as in the browser')], ...Object.entries(LANGUAGES)]} pick=${(language) => changePrefs({ language })} />
+        <h2>${t('Theme')}</h2>
         <${Chips} values=${THEMES} current=${currentTheme(now)} pick=${(theme) => changePrefs({ theme, followSystem: false })} />
-        <${Check} label="Как в системе" checked=${now.followSystem} pick=${(followSystem) => changePrefs({ followSystem })} />
-        <${Select} label="Светлая" value=${now.themeLight} options=${themes} pick=${(themeLight) => changePrefs({ themeLight })} />
-        <${Select} label="Тёмная" value=${now.themeDark} options=${themes} pick=${(themeDark) => changePrefs({ themeDark })} />
-        <h2>Подсветка</h2>
+        <${Check} label=${t('As in the system')} checked=${now.followSystem} pick=${(followSystem) => changePrefs({ followSystem })} />
+        <${Select} label=${t('Light')} value=${now.themeLight} options=${themes} pick=${(themeLight) => changePrefs({ themeLight })} />
+        <${Select} label=${t('Dark')} value=${now.themeDark} options=${themes} pick=${(themeDark) => changePrefs({ themeDark })} />
+        <h2>${t('Highlighting')}</h2>
         <${SyntaxColors} />
-        <h2>Правила подсветки</h2>
+        <h2>${t('Highlighting rules')}</h2>
         <${RuleList} />
-        <h2>Цвета темы</h2>
+        <h2>${t('Theme colors')}</h2>
         <${ThemeColors} />
         <${Trusted} />
-        <h2>Текст</h2>
+        <h2>${t('Text')}</h2>
         <${Chips} values=${Object.keys(FONT_PRESETS)} current=${preset} pick=${(name) => changePrefs(FONT_PRESETS[name])} />
-        ${FONTS.map(([name, label, sample]) => html`<${FontField} key=${name} name=${name} label=${label} sample=${sample} />`)}
-        <${Range} label="Высота строки" name="lineHeight" min="1.3" max="2" step="0.05" />
-        <${Group} label="Ширина страницы"><${Chips} values=${['narrow', 'default', 'wide', 'full']} current=${now.contentWidth} pick=${(contentWidth) => changePrefs({ contentWidth })} /><//>
+        ${fonts().map(([name, label, sample]) => html`<${FontField} key=${name} name=${name} label=${label} sample=${sample} />`)}
+        <${Range} label=${t('Line height')} name="lineHeight" min="1.3" max="2" step="0.05" />
+        <${Group} label=${t('Page width')}><${Chips} values=${['narrow', 'default', 'wide', 'full']} current=${now.contentWidth} pick=${(contentWidth) => changePrefs({ contentWidth })} /><//>
         <${Wrap} />
-        <h2>Сон</h2>
-        <${Select} label="Без открытых страниц" value=${String(now.sleepMinutes)} options=${SLEEP} pick=${(minutes) => changePrefs({ sleepMinutes: Number(minutes) })} />
-        <p class="hint">Сервер останавливается и сам запускается снова, когда вы вернётесь. Работает после scripts/install.sh.</p>
-        <button class="btn">Закрыть</button>
+        <h2>${t('Sleep')}</h2>
+        <${Select} label=${t('With no page open')} value=${String(now.sleepMinutes)} options=${sleeps()} pick=${(minutes) => changePrefs({ sleepMinutes: Number(minutes) })} />
+        <p class="hint">${t('The server stops, and starts again by itself when you come back. Works after scripts/install.sh.')}</p>
+        <button class="btn">${t('Close')}</button>
       </form>
     <//>`;
 }

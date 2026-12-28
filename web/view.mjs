@@ -1,5 +1,6 @@
 /** Shows the current place: a file as a page, a picture or code, or the results of a search. */
 import { html, computed, effect, signal, untracked } from './preact.mjs';
+import { language, t } from './i18n.mjs';
 import { ask, changePrefs, filesOpen, follow, foldersOpen, go, openFolder, place, prefs, readScroll, remember, root, rowHeight, rulesSaved, saveVisit, shown, status, toc } from './state.mjs';
 import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
@@ -66,7 +67,7 @@ async function navigate(at) {
       toc.value = null;
       status.value = '';
       document.title = folderName();
-      put({ note: at.root ? 'Выберите файл слева или начните поиск.' : 'Выберите папку (Ctrl+O).' });
+      put({ note: at.root ? t('Choose a file on the left or start a search.') : t('Choose a folder (Ctrl+O).') });
     }
   } catch (error) {
     if (mine === turn) fail(error);
@@ -85,14 +86,14 @@ const asFilter = (filter) => filter && { filter };
 
 async function showSearch(at, mine) {
   const { q, p, source } = at;
-  status.value = 'поиск…';
+  status.value = t('searching…');
   const found = await ask('/api/search', { ...asParams(at), ...(p && { p, ...asSource(source) }) });
   if (mine !== turn) return;
   shown.value = { found, query: at };
   toc.value = null;
   document.title = `${q} — ${folderName()}`;
-  status.value = `${found.hits} совпадений в ${found.files.length} файлах${found.partial ? ' · показана только часть, уточните запрос' : ''}`;
-  put(found.files.length ? { hits: found, source } : { note: 'Ничего не найдено.' });
+  status.value = t('matches: {hits} · files: {files}', { hits: found.hits, files: found.files.length }) + (found.partial ? ` · ${t('only a part is shown, narrow the query')}` : '');
+  put(found.files.length ? { hits: found, source } : { note: t('Nothing found.') });
 }
 
 /** What a file is; `at` in the answer is the row where `line` starts. */
@@ -137,7 +138,7 @@ function showPage(info) {
 }
 
 function showCode(info, row, mark = -1, exact = true) {
-  if (info.filter && !info.kept) { status.value = ''; put({ note: 'Нет подходящих строк.' }); return; }
+  if (info.filter && !info.kept) { status.value = ''; put({ note: t('No line fits the filter.') }); return; }
   put({});
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
@@ -146,7 +147,7 @@ function showCode(info, row, mark = -1, exact = true) {
     onStale: () => reload(),
     onMove: (at) => {
       if (remark && Math.abs((list?.topRow ?? Infinity) - remark.row) > 1) remark = null;
-      status.value = `${remark ? `${remark.text} · ` : ''}строка ${(at + 1).toLocaleString('ru')} из ${info.lines.toLocaleString('ru')}`;
+      status.value = `${remark ? `${remark.text} · ` : ''}${t('line {at} of {lines}', { at: at + 1, lines: info.lines })}`;
     },
   });
   list.setMarks(marks.value);
@@ -172,7 +173,7 @@ async function showMarkdown(info, mine, top = 0) {
     if (mine !== turn) return;
   }
   if (top > 0) view.scrollTop = top;
-  status.value = `${info.kind === 'diagram' ? 'схема' : 'markdown'} · ${info.lines.toLocaleString('ru')} строк`;
+  status.value = `${info.kind === 'diagram' ? t('diagram') : 'markdown'} · ${t('lines: {lines}', { lines: info.lines })}`;
   // Also without chapters: pages of the same width do not jump when one follows another.
   if (info.kind === 'markdown') toc.value = [...sheet.querySelectorAll('h1, h2, h3')].slice(0, 500).map((el) => ({ el, text: el.textContent, level: Number(el.tagName[1]) }));
 }
@@ -234,11 +235,11 @@ export async function stepMatch(back) {
     const found = await ask('/api/find', { p: path, ...asParams(query), ...from, wrap: info.wrap, ...asSource(info.source), ...asFilter(info.filter), ...(back && { back: 1 }) });
     if (mine !== turn || !await caughtUp(found.rev)) return;
     markMatches(query);
-    if (!found.found) { say('Ничего не найдено'); return; }
+    if (!found.found) { say(t('Nothing found')); return; }
     match = { key, line: found.line, start: found.start, end: found.end };
     list.goTo(found.row, found.line);
     if (!found.hidden) list.reveal(found.row, found.at);
-    say(found.around && (back ? 'поиск продолжен с конца' : 'поиск продолжен с начала'), found.hidden && 'совпадение в скрытой части строки');
+    say(found.around && (back ? t('the search went on from the end') : t('the search went on from the start')), found.hidden && t('the match is in the hidden part of the line'));
   } catch (error) {
     if (mine === turn) status.value = error.message;
   } finally {
@@ -256,7 +257,7 @@ export async function goToLine(number) {
     if (mine !== turn || !await caughtUp(info.rev)) return;
     match = remark = null;
     list.goTo(info.at, info.landed);
-    if (filter && info.landed !== Math.min(number, info.lines) - 1) say(`строка ${number.toLocaleString('ru')} скрыта фильтром`);
+    if (filter && info.landed !== Math.min(number, info.lines) - 1) say(t('line {line} is hidden by the filter', { line: number }));
   } catch (error) {
     if (mine === turn) status.value = error.message;
   }
@@ -317,7 +318,7 @@ function markHere() {
   const line = selection.isCollapsed ? undefined : list.lineAt(selection.getRangeAt(0).startContainer);
   if (line !== undefined) markLine(line);
   else if (list.target >= 0) markLine(list.target);
-  else say('Выделите текст в строке или щёлкните по её номеру');
+  else say(t('Select text in a line or click its number'));
 }
 
 /** Goes to the next marked line, or to the one before, and from the last to the first. */
@@ -326,7 +327,7 @@ export function stepMark(back) {
   const lines = marksInSight.value;
   const from = lines.includes(list.target) ? list.target : list.topLine + (back ? 0 : -1);
   const line = nextMark(lines, from, back);
-  if (line === undefined) say(marks.value.length ? 'Все метки скрыты фильтром' : 'В файле нет меток');
+  if (line === undefined) say(marks.value.length ? t('The filter hides all marks') : t('The file has no marks'));
   else goToLine(line + 1);
 }
 
@@ -393,6 +394,8 @@ export function start() {
   onChange(() => prefs.value.wrap, () => { if (list) reload(); });
   onChange(() => rulesSaved.value, () => { if (shown.value.query) navigate({ ...place.value, ...scroll() }); else reload(); });
 
+  // Diagrams and the status line have their words from the time they were made.
+  onChange(() => language.value, () => navigate({ ...place.value, ...scroll() }));
   onChange(() => filesOpen.value, saveVisit);
 
   let timer;
@@ -429,16 +432,16 @@ export function SourceButton() {
   if (!coded || isSheet(info) || !(info.pretty || info.source)) return null;
   // An HTML file would open as a page without `code`.
   const code = info.kind === 'html' && { code: true };
-  return html`<button class="btn" type="button" title="Показать текст без разворота" aria-pressed=${String(info.source)}
-    onClick=${() => go({ p: path, ...code, ...(!info.source && { source: true }) })}>как в файле</button>`;
+  return html`<button class="btn" type="button" title=${t('Show the text without laying it out')} aria-pressed=${String(info.source)}
+    onClick=${() => go({ p: path, ...code, ...(!info.source && { source: true }) })}>${t('as in the file')}</button>`;
 }
 
 /** Tells whether the text on screen is laid out, or why it is not. */
 export function LayoutNote() {
   const { info, coded } = shown.value;
   if (!coded) return null;
-  if (info.pretty) return html`<span title="Номера строк не совпадают с файлом">развёрнуто</span>`;
-  return info.pretty_error ? html`<span>не развёрнуто: ${info.pretty_error}</span>` : null;
+  if (info.pretty) return html`<span title=${t('Line numbers differ from the file')}>${t('laid out')}</span>`;
+  return info.pretty_error ? html`<span>${t('not laid out: {why}', { why: info.pretty_error })}</span>` : null;
 }
 
 /** Whether the scripts of an HTML file may run, and whether it is shown as a page or as code. */
@@ -450,11 +453,11 @@ export function PageBar() {
   const name = (by[0] ?? info.dir).split('/').pop() || '/';
   return html`
     <span class="page-bar">
-      <label title=${`Скрипты и сеть для всех HTML в ${by[0] ?? info.dir}`}>
+      <label title=${t('Scripts and network for all HTML in {dir}', { dir: by[0] ?? info.dir })}>
         <input type="checkbox" checked=${by.length > 0}
           onChange=${() => changePrefs({ trusted: by.length ? trusted.filter((t) => !by.includes(t)) : [...trusted, info.dir] })} />
-        <span>доверять ${name}</span>
+        <span>${t('trust {name}', { name })}</span>
       </label>
-      <button class="btn" type="button" aria-pressed=${String(coded)} onClick=${() => go(coded ? { p: path } : { p: path, code: true })}>код</button>
+      <button class="btn" type="button" aria-pressed=${String(coded)} onClick=${() => go(coded ? { p: path } : { p: path, code: true })}>${t('code')}</button>
     </span>`;
 }

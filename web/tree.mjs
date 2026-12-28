@@ -1,5 +1,6 @@
 /** The files of the project, as a tree or as a list of names that match. */
 import { html, computed, effect, signal, untracked, useEffect, useRef } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { files, filesOpen, foldersOpen, follow, linkTo, root, shown } from './state.mjs';
 
 const MAX_FOUND = 200;
@@ -85,8 +86,8 @@ export function Files() {
   const found = wanted ? files.value.filter((f) => f.toLowerCase().includes(wanted)).slice(0, MAX_FOUND) : [];
   return html`
     <nav class="side" hidden=${!filesOpen.value}>
-      <button class="btn folder" title=${`${root.value}\nДругая папка (Ctrl+O)`} onClick=${() => { foldersOpen.value = true; }}>${root.value.split('/').pop() || root.value || 'папка…'}</button>
-      <input class="input" type="search" placeholder="Имя файла (Ctrl+P)" autocomplete="off" spellcheck=${false}
+      <button class="btn folder" title=${`${root.value}\n${t('Another folder (Ctrl+O)')}`} onClick=${() => { foldersOpen.value = true; }}>${root.value.split('/').pop() || root.value || t('folder…')}</button>
+      <input class="input" type="search" placeholder=${t('File name (Ctrl+P)')} autocomplete="off" spellcheck=${false}
         ref=${(el) => { if (el) input = el; }} value=${filter.value} onInput=${(event) => { filter.value = event.target.value; }}
         onKeyDown=${(event) => { if (event.key === 'Enter') box.current.querySelector('a')?.click(); }} />
       <div class="tree" ref=${box}>

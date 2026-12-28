@@ -1,4 +1,5 @@
 import { html, useEffect, useLayoutEffect, useRef, useSignal } from './preact.mjs';
+import { t } from './i18n.mjs';
 import { picker } from './state.mjs';
 
 const TYPING_MS = 80;
@@ -11,7 +12,7 @@ export function Dialog({ title, className = '', onClose, outside = false, childr
     <dialog class=${`settings ${className}`} ref=${box} onClose=${onClose} onClick=${(event) => { if (outside && event.target === box.current) box.current.close(); }}>
       <header class="dialog-head">
         <h2>${title}</h2>
-        <button class="btn" type="button" title="Закрыть (Esc)" aria-label="Закрыть" onClick=${() => box.current.close()}>×</button>
+        <button class="btn" type="button" title=${t('Close (Esc)')} aria-label=${t('Close')} onClick=${() => box.current.close()}>×</button>
       </header>
       ${children}
     </dialog>`;
@@ -54,7 +55,7 @@ export function Picker({ title, placeholder, value, load, pick, bar, foot, onMar
     } catch (error) {
       if (mine !== own.asked) return;
       list.current.replaceChildren();
-      note.value = `Поиск не ответил: ${error.message}`;
+      note.value = t('The search failed: {error}', { error: error.message });
     }
   };
   const again = () => { search(); input.current.focus(); };

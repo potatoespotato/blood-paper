@@ -1,4 +1,5 @@
 /** Handles that change the size of a block by dragging its edges. A double click brings the usual size back. */
+import { t } from './i18n.mjs';
 import { drag } from './drag.mjs';
 
 const MIN_WIDTH = 60;
@@ -27,7 +28,7 @@ export function addHandles(box, { size, column, apply, save, stored }) {
   const handle = (kind, across, down) => {
     const grip = document.createElement('div');
     grip.className = `grip grip-${kind}`;
-    grip.title = 'Потяните, чтобы изменить размер. Двойной щелчок — обычный размер';
+    grip.title = t('Pull to change the size. Double-click for the usual size');
     let moved = false;
     drag(grip, () => {
       const from = size();

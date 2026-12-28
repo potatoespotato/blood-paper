@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { language } from './i18n.mjs';
 import { blockLabel, canJoin, firstLine, isVisible, joined, moved } from './rules.mjs';
+
+language.value = 'ru';
 
 test('blocks and rules move within their list', () => {
   assert.deepEqual(moved(['a', 'b', 'c'], 0, 2), ['b', 'c', 'a']);

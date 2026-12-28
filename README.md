@@ -1,121 +1,127 @@
 # paper (Blood)
 
-Просмотрщик Markdown и кода в браузере. Большие файлы открываются сразу: в странице есть только видимые строки.
-Логи раскрашены, а свои правила подсветки собираются из блоков по строке-образцу: кнопка «+ правило» внизу окна.
-Показывает также схемы Mermaid, HTML-страницы и картинки. Работает локально и слушает только `127.0.0.1`.
+[Русский](README.ru.md)
 
-## Как это выглядит
+A viewer for Markdown and code in the browser. Large files open at once: the page holds only the lines you can see.
+Logs are colored, and you can build your own highlighting rules out of blocks from a sample line: the “+ rule” button at the bottom of the window.
+It also shows Mermaid diagrams, HTML pages and pictures. It works locally and listens only on `127.0.0.1`.
 
-Markdown с оглавлением, схемой и кодом:
+## What it looks like
 
-![Markdown](docs/screenshots/markdown.png)
+Markdown with a table of contents, a diagram and code:
 
-Лог в тёмной теме: фильтр оставил строки с `payments` и по две соседние:
+![Markdown](docs/screenshots/en/markdown.png)
 
-![Лог с фильтром](docs/screenshots/log.png)
+A log in the dark theme: the filter has left the lines with `payments` and two lines around each:
 
-Поиск по проекту:
+![A log with a filter](docs/screenshots/en/log.png)
 
-![Поиск по проекту](docs/screenshots/search.png)
+Search in the project:
 
-### Схемы Mermaid
+![Search in the project](docs/screenshots/en/search.png)
 
-Это часть типов. Полный список — в [docs/specs/diagrams.md](docs/specs/diagrams.md).
+### Mermaid diagrams
+
+These are some of the types. The full list is in [docs/specs/diagrams.md](docs/specs/diagrams.md).
 
 | `flowchart` | `erDiagram` |
 |:---:|:---:|
-| ![flowchart](docs/screenshots/flowchart.png) | ![erDiagram](docs/screenshots/er.png) |
+| ![flowchart](docs/screenshots/en/flowchart.png) | ![erDiagram](docs/screenshots/en/er.png) |
 
 | `sequenceDiagram` | `sankey` |
 |:---:|:---:|
-| ![sequenceDiagram](docs/screenshots/sequence.png) | ![sankey](docs/screenshots/sankey.png) |
+| ![sequenceDiagram](docs/screenshots/en/sequence.png) | ![sankey](docs/screenshots/en/sankey.png) |
 
 | `gitGraph` | `architecture` |
 |:---:|:---:|
-| ![gitGraph](docs/screenshots/git.png) | ![architecture](docs/screenshots/architecture.png) |
+| ![gitGraph](docs/screenshots/en/git.png) | ![architecture](docs/screenshots/en/architecture.png) |
 
 | `gantt` | `mindmap` |
 |:---:|:---:|
-| ![gantt](docs/screenshots/gantt.png) | ![mindmap](docs/screenshots/mindmap.png) |
+| ![gantt](docs/screenshots/en/gantt.png) | ![mindmap](docs/screenshots/en/mindmap.png) |
 
-## Сборка
+## Building
 
-Нужны Blood 0.0.22 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
+You need Blood 0.0.22 in `~/.blood/bin`, Python 3 and `just`. The frontend tests need Node.js.
 
 ```bash
-just build                # собрать ./paper
+just build                # build ./paper
 ```
 
-## Запуск
+## Running
 
 ```bash
-./paper PATH              # открыть папку или файл
-./paper                   # открыть последнюю папку
-scripts/install.sh        # ярлык «Paper» в меню и запуск по требованию; --remove убирает
+./paper PATH              # open a folder or a file
+./paper                   # open the last folder
+scripts/install.sh        # a “Paper” menu entry and start on demand; --remove takes it away
 ./paper PATH --no-open --port 7410
 ```
 
-Без `--port` программа берёт порт 7410 или следующий свободный. Если `paper` уже работает, страница откроется в нём.
-Браузер открывает `xdg-open`, список шрифтов даёт `fc-list`.
+Without `--port` the program takes port 7410 or the next free one. If `paper` is already running, the page opens in it.
+`xdg-open` opens the browser, `fc-list` gives the list of fonts.
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `Ctrl+Shift+F` | поиск по проекту |
-| `Ctrl+F` | поиск в открытом файле кода |
-| `F3`, `Shift+F3` | следующее и предыдущее совпадение в открытом файле кода |
-| `Ctrl+G` | перейти к строке кода по номеру |
-| `Ctrl+P` | файл по имени |
-| `Ctrl+O` | другая папка |
-| `Ctrl+B` | показать или скрыть файлы |
-| `,` | настройки |
+| `Ctrl+Shift+F` | search in the project |
+| `Ctrl+F` | search in the open code file |
+| `F3`, `Shift+F3` | next and previous match in the open code file |
+| `Ctrl+G` | go to a line of code by its number |
+| `Ctrl+P` | a file by name |
+| `Ctrl+O` | another folder |
+| `Ctrl+B` | show or hide the files |
+| `,` | settings |
 
-Мышью: потяните вверх или вниз поле слева или справа от текста. При ширине «full» у кода полей нет, у Markdown остаются узкие полосы.
+With the mouse: pull the margin to the left or right of the text up or down. At the “full” width code has no margins, and Markdown keeps narrow strips.
 
-Клавиши движения, как в Vim. Число перед клавишей повторяет её: `10j`. В полях ввода они не действуют.
+Motion keys work as in Vim. A number before a key repeats it: `10j`. They do nothing in input fields.
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `j`, `k` | на строку вниз, вверх |
-| `Ctrl+D`, `Ctrl+U` | на пол-экрана вниз, вверх |
-| `gg`, `G` | в начало, в конец |
-| `1500G`, `1500gg` | к строке 1500, только в коде |
-| `/` | поиск в открытом файле кода |
-| `n`, `N` | то же, что `F3` и `Shift+F3` |
+| `j`, `k` | a line down, up |
+| `Ctrl+D`, `Ctrl+U` | half a screen down, up |
+| `gg`, `G` | to the start, to the end |
+| `1500G`, `1500gg` | to line 1500, only in code |
+| `/` | search in the open code file |
+| `n`, `N` | the same as `F3` and `Shift+F3` |
 
-В коде и логах:
+In code and logs:
 
-| Клавиши | Действие |
+| Keys | Action |
 |---|---|
-| `f` | показать только нужные строки; ещё раз — весь файл |
-| `c`, `C` | выделить цветом все места выбранного текста; убрать все цвета |
-| `m` или щелчок по номеру строки | поставить или убрать метку |
-| `F2`, `Shift+F2` | следующая и предыдущая метка |
+| `f` | show only the lines you need; once more for the whole file |
+| `c`, `C` | color all places of the selected text; remove all colors |
+| `m` or a click on a line number | set or remove a mark |
+| `F2`, `Shift+F2` | next and previous mark |
 
-Настройки: `~/.config/paper-md-blood/prefs.json`. Ключи описаны в [docs/api.md](docs/api.md).
-Последние папки: `~/.local/state/paper-md-blood/state.json`, метки строк — `marks.json` рядом.
+The interface is in English or Russian, as in the browser. Choose the other language in the settings.
 
-После установки сервер спит, пока нет открытых страниц, и просыпается сам. Время — в настройках.
+Settings: `~/.config/paper-md-blood/prefs.json`. The keys are described in [docs/api.md](docs/api.md).
+Last folders: `~/.local/state/paper-md-blood/state.json`; the line marks are in `marks.json` next to it.
 
-## Разработка
+Once installed, the server sleeps while no page is open and wakes up by itself. The time is in the settings.
+
+## Development
 
 ```bash
-just dev .                # фронт с диска: правки видны сразу
-just verify               # все проверки
+just dev .                # the frontend from disk: edits show at once
+just verify               # all checks
 ```
 
-Перезапускать `paper` после сборки не нужно: он сам переходит на новый бинарь, а страница обновляется.
+You do not have to restart `paper` after a build: it moves to the new binary by itself, and the page reloads.
 
-| Документ | Содержание |
+The documents are in Russian.
+
+| Document | Contents |
 |---|---|
-| [AGENTS.md](AGENTS.md) | правила работы и карта кода |
-| [docs/spec.md](docs/spec.md) | цель, границы, лимиты |
-| [docs/architecture.md](docs/architecture.md) | модули и поток запроса |
-| [docs/api.md](docs/api.md) | HTTP, SSE, настройки |
-| [docs/specs/launch.md](docs/specs/launch.md) | запуск, установка, сон, последние папки |
-| [docs/specs/highlighting.md](docs/specs/highlighting.md) | подсветка, перенос, как добавить язык |
-| [docs/specs/filter.md](docs/specs/filter.md) | цвет по выделению, метки, фильтр строк |
-| [docs/specs/minified.md](docs/specs/minified.md) | разворот minified JSON и JavaScript |
-| [docs/specs/diagrams.md](docs/specs/diagrams.md) | схемы |
-| [docs/specs/html.md](docs/specs/html.md) | HTML-страницы и доверие |
-| [docs/testing.md](docs/testing.md) | тесты |
-| [docs/decisions/](docs/decisions/README.md) | решения и причины |
+| [AGENTS.md](AGENTS.md) | working rules and a map of the code |
+| [docs/spec.md](docs/spec.md) | goal, bounds, limits |
+| [docs/architecture.md](docs/architecture.md) | modules and the path of a request |
+| [docs/api.md](docs/api.md) | HTTP, SSE, settings |
+| [docs/specs/launch.md](docs/specs/launch.md) | starting, installing, sleep, last folders |
+| [docs/specs/highlighting.md](docs/specs/highlighting.md) | highlighting, wrapping, how to add a language |
+| [docs/specs/filter.md](docs/specs/filter.md) | colors by selection, marks, the line filter |
+| [docs/specs/minified.md](docs/specs/minified.md) | laying out minified JSON and JavaScript |
+| [docs/specs/diagrams.md](docs/specs/diagrams.md) | diagrams |
+| [docs/specs/html.md](docs/specs/html.md) | HTML pages and trust |
+| [docs/testing.md](docs/testing.md) | tests |
+| [docs/decisions/](docs/decisions/README.md) | decisions and their reasons |

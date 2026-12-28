@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { language } from './i18n.mjs';
 import { TINTS, clearTints, tintParam, tints, toggleTint, toggled } from './tints.mjs';
+
+language.value = 'ru';
 
 test('a text takes the first free color, and gives it back', () => {
   const one = toggled(['', '', ''], 'a');

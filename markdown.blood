@@ -103,8 +103,10 @@ pub fn render_diagram(text: str) -> str {
 }
 
 /// A diagram as data for the browser to draw, or its text when it cannot be drawn. `code` is escaped HTML.
+/// The reason goes as a code in `data-why`, with `data-what` for a line or a type: the words are in the browser, see web/sheet.mjs.
 priv fn push_diagram(mut out: std.bytes.Bytes, code: str) {
     let why = ""
+    let what = ""
     try {
         let d = read_diagram(unescape(move code.clone()))?
         if place(mut d) {
@@ -113,13 +115,16 @@ priv fn push_diagram(mut out: std.bytes.Bytes, code: str) {
             out.push_str("\"><pre><code>$code</code></pre></div>")
             return
         }
-        why = "схема слишком запутанная"
+        why = "tangled"
     } catch {
-        Unread { line, word } => why = if line > 0 { "не разобрана строка $line" } else if word.len() == 0 { "схема пустая" } else { "тип «$word» пока не рисуется" },
+        Unread { line, word } => {
+            why = if line > 0 { "line" } else if word.len() == 0 { "empty" } else { "type" }
+            what = if line > 0 { "$line" } else { word.clone() }
+        },
     }
-    out.push_str("<div class=\"diagram\"><p class=\"diagram-note\">")
-    push_escaped(mut out, std.bytes.of_str(why))
-    out.push_str("</p><pre><code>$code</code></pre></div>")
+    out.push_str("<div class=\"diagram\"><p class=\"diagram-note\" data-why=\"$why\" data-what=\"")
+    push_escaped(mut out, std.bytes.of_str(what))
+    out.push_str("\"></p><pre><code>$code</code></pre></div>")
 }
 
 priv fn unescape(move s: str) -> str {
