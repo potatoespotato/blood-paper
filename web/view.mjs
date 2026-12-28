@@ -5,6 +5,7 @@ import { trustedBy } from './theme.mjs';
 import { enliven, makePart, pictureBox } from './sheet.mjs';
 import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
+import { pullMargins } from './drag.mjs';
 import { VirtualList, copiedText } from './vlist.mjs';
 import { startFilter, toggleFilter, usesMarks } from './filter.mjs';
 import { loadMarks, marks, marksInSight, marksSaved, nextMark, toggleMark } from './marks.mjs';
@@ -403,6 +404,7 @@ export function start() {
   view.addEventListener('wheel', (event) => {
     if (event.target === view) list?.el.scrollBy(event.deltaX, event.deltaY);
   }, { passive: true });
+  pullMargins(view, (pixels) => { if (list) list.panBy(pixels); else view.scrollTop += pixels; });
   view.addEventListener('click', (event) => {
     const a = event.target.closest?.('a[data-path]');
     if (!a) return;

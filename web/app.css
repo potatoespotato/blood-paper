@@ -30,6 +30,10 @@ body { display: grid; grid-template-rows: auto 1fr auto; background: var(--bg-de
 .tree a.on { color: var(--text); background: var(--bg-card-hover); border-left: 2px solid var(--accent-1); }
 
 .view { flex: 1; min-width: 0; overflow: auto; scrollbar-gutter: stable; position: relative; container-type: inline-size; }
+/* The margins beside the text can be pulled; the text itself is selected as usual. */
+.view:has(> .content > .vlist, > .content > .sheet) { cursor: grab; }
+.view > *, .content > * { cursor: auto; }
+.view.held { cursor: grabbing; user-select: none; }
 /* Holds what the view is showing; for layout it is not there. */
 .content { display: contents; }
 .note { padding: 40px; color: var(--text-dim); }

@@ -160,6 +160,12 @@ export class VirtualList {
     this.draw();
   }
 
+  /** Scrolls by pixels, exact in a squeezed list too. */
+  panBy(pixels) {
+    this.el.scrollTop = this.geometry.moveTo(this.geometry.top + pixels);
+    this.draw();
+  }
+
   /** Scrolls sideways, once the row has loaded, so that byte `at` of its text can be seen. */
   reveal(row, at) {
     this.sought = { row, at };

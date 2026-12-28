@@ -36,6 +36,7 @@ node --test web/route.test.mjs   # один файл фронта
 | CSS подсветки и правил, шрифты, размеры, доверие в браузере | `web/theme.test.mjs` |
 | Место вкладки, история, дерево файлов, выбор папки | `web/state.test.mjs` |
 | Клавиши движения, номер строки | `web/motions.test.mjs` |
+| Прокрутка за поля | `web/drag.test.mjs` |
 | Прокладка линий | `web/route.test.mjs` |
 | Рисование и перетаскивание схем | `web/graph.test.mjs`, `web/diagram.test.mjs` |
 | Блоки расступаются, вид блока, размер | `web/push.test.mjs`, `web/slime.test.mjs`, `web/resize.test.mjs` |
