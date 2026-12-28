@@ -1,0 +1,120 @@
+namespace paper
+
+/// The lines, from 0, that declare `name`.
+fn declared_in(path: str, text: str, name: str) -> Vec<u64> needs { std.sys.Clock } {
+    let d = Doc.new(path, "1", lang_of(path), [], text.clone())
+    declared_on(mut d, name, 100, std.sys.Clock.now() + 60_000_000_000)
+}
+
+test "a word before the name declares it" {
+    provide { std.sys.Host } {
+        assert declared_in("a.rs", "go();\npub(crate) async fn go<T>() {\n}\nstruct A;\nimpl A {}\nimpl B for A {}\n", "go") == [1]
+        assert declared_in("a.rs", "go();\nstruct A;\nimpl A {}\nimpl B for A {}\n", "A") == [1]
+        assert declared_in("a.py", "class A(B):\n    async def go(self):\n        self.go()\n", "go") == [1]
+        assert declared_in("a.py", "class A(B):\n    pass\nA()\n", "A") == [0]
+        assert declared_in("a.go", "func (s *S) Run(a int) {\n}\ntype S struct {\n}\ns.Run(1)\n", "Run") == [0]
+        assert declared_in("a.go", "func (s *S) Run(a int) {\n}\ntype S struct {\n}\n", "S") == [2]
+        assert declared_in("a.kt", "data class A(val b: Int)\nfun <T> List<T>.go() = 1\nenum class E { X }\n", "go") == [1]
+        assert declared_in("a.kt", "enum class E { X }\n", "E") == [0]
+        assert declared_in("a.blood", "pub fn Query.none() -> Query {\n}\nQuery.none()\n", "none") == [0]
+        assert declared_in("a.blood", "pub fn Query.none() -> Query {\n}\n", "Query") == []
+        assert declared_in("a.lua", "function M:go()\nend\nM:go()\nlocal function b()\nend\n", "go") == [0]
+        assert declared_in("a.lua", "local function b()\nend\n", "b") == [0]
+        assert declared_in("a.sh", "function go() {\n  a\n}\ngo\n", "go") == [0]
+        assert declared_in("a.tsp", "model Pet {\n  a: string;\n}\nop get(): Pet;\n", "Pet") == [0]
+        assert declared_in("a.js", "export default async function* go() {}\n", "go") == [0]
+    }
+}
+
+test "a method needs no word, and a call is not one" {
+    provide { std.sys.Host } {
+        assert declared_in("A.java", "class A {\n  A(int a) { }\n  @Go(1)\n  public List<B> go(int a) throws C {\n    go(1);\n    if (go(2)) { }\n    b.go(1);\n  }\n}\n", "go") == [3]
+        assert declared_in("a.cs", "class A : B\n{\n  A(int a) : base(a)\n  {\n  }\n}\n", "base") == []
+        assert declared_in("a.cs", "class A : B\n{\n  A(int a) : base(a)\n  {\n  }\n}\n", "A") == [0, 2]
+        assert declared_in("a.c", "int go(int a);\nstatic int\ngo(int a)\n{\n  go(1);\n}\n", "go") == [2]
+        assert declared_in("a.cpp", "void A::go() const {\n  go();\n}\nA::A(int a) : b(a) {\n}\n", "go") == [0]
+        assert declared_in("a.cpp", "A::A(int a) : b(a) {\n}\n", "b") == []
+        assert declared_in("a.ts", "class A {\n  private async go<T>(a = {}): Map<T> {\n    this.go();\n    go(function () { });\n    if (go()) { }\n  }\n}\n", "go") == [1]
+    }
+}
+
+test "a function may have the name of its variable or field" {
+    provide { std.sys.Host } {
+        assert declared_in("a.js", "function f() {\n  const go = async (x) => {\n    go = 1;\n  };\n}\n", "go") == [1]
+        assert declared_in("a.js", "const c = {\n  go: function () {\n  },\n  b(a) {\n  },\n};\n", "go") == [1]
+        assert declared_in("a.js", "const c = {\n  a: 1, go(a) {\n  },\n};\n", "go") == [1]
+        assert declared_in("a.js", "a.b.go =\n  function () {\n  };\na.b.go();\n", "go") == [0]
+        assert declared_in("a.ts", "export const go = <\n  A,\n>(a: A): B => {\n};\n", "go") == [0]
+        assert declared_in("a.js", "class A {\n  #go() {\n  }\n}\n", "go") == [1]
+    }
+}
+
+test "variables count at the left edge only" {
+    provide { std.sys.Host } {
+        assert declared_in("a.js", "const go = 1;\nfunction f() {\n  const go = 2;\n}\n", "go") == [0]
+        assert declared_in("a.c", "const int go = 1;\n", "int") == []
+    }
+}
+
+test "Python declares a value where it is set first" {
+    provide { std.sys.Host } {
+        assert declared_in("a.py", "if A == 1:\n    A = 0\nA = 1\nA = 2\n", "A") == [2]
+        assert declared_in("a.py", "A: int = 1\n", "A") == [0]
+        assert declared_in("a.py", "A == 1\nA(b=1)\n", "A") == []
+    }
+}
+
+test "a type of C is declared where its body is" {
+    provide { std.sys.Host } {
+        let c = "struct A a;\nstruct A *get(void);\nstruct A\n{\n  int b;\n};\nstruct A;\n"
+        assert declared_in("a.c", c, "A") == [2]
+        assert declared_in("a.cpp", "class A final : public B {\n};\nenum class E : int { X };\n", "A") == [0]
+        assert declared_in("a.cpp", "enum class E : int { X };\n", "E") == [0]
+    }
+}
+
+test "strings and comments declare nothing" {
+    provide { std.sys.Host } {
+        assert declared_in("a.py", "\"\"\"\ndef go(): one\n\"\"\"\ndef go():\n    pass\n", "go") == [3]
+        assert declared_in("a.js", "/*\nfunction go() {}\n*/\n// function go() {}\nconst a = `\nfunction go() {}\n`;\nfunction go() {}\n", "go") == [7]
+        assert declared_in("a.sh", "cat <<X\nfunction go() {\nX\n", "go") == []
+    }
+}
+
+test "only the whole name counts" {
+    provide { std.sys.Host } {
+        assert declared_in("a.js", "function going() {}\nfunction $$go() {}\nfunction go() {}\n", "go") == [2]
+        assert declared_in("a.js", "function going() {}\nfunction $$go() {}\n", "$$go") == [1]
+        assert declared_in("a.txt", "class go {\n}\n", "go") == []
+    }
+}
+
+test "broken text only has to be survived" {
+    provide { std.sys.Host } {
+        for text in ["go", "go(", "fn go", "class go<", "go() {", "}go() {", "func (go", "struct go:", "go = \u{444}", "class \u{444} go", "go<go<go", "\"\"\"go", "go: ((", "a, go(a) {", "namespace go."] {
+            for path in ["a.py", "a.js", "a.ts", "a.rs", "a.go", "A.java", "a.cs", "a.c", "a.kt", "a.lua", "a.sh", "a.tsp", "a.swift", "a.blood", "a.zig"] { let _ = declared_in(path, text, "go") }
+        }
+    }
+}
+
+test "the nearest files come first, and other languages last" {
+    let no = Rules.parse("")
+    assert by_nearness(["a/x.py", "b/y.ts", "b/z.md", "a/k.js", "b/w.js"], "a/m.ts", no) == ["a/k.js", "b/y.ts", "b/w.js", "a/x.py"]
+    assert by_nearness(["a.py", "b.py"], "b.py", no) == ["b.py", "a.py"]
+}
+
+test "a project is searched past any number of plain matches" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let t = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move t) ?? () }
+        std.sys.write_text(t.join("a.py"), "go()\n".repeat(2000))?
+        std.sys.write_text(t.join("b.py"), "\ndef go():\n    pass\n")?
+        let root = std.sys.Fs.resolve(t.path())?
+        let docs: Vec<Doc> = []
+        let paths: Vec<str> = ["a.py", "b.py", "gone.py"]
+        let found = definitions(mut docs, root, paths, "go", "a.py", false, Rules.parse(""))
+        assert found.places.len() == 1 && !found.partial
+        assert found.places[0].path == "b.py" && found.places[0].line == 1
+        for bad in ["", "1a", "a b", "a.b", "../a"] { assert definitions(mut docs, root, paths, bad, "a.py", false, Rules.parse("")).places.len() == 0 }
+    }
+}

@@ -142,6 +142,7 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
         b.add(.Post, "/api/try", 21)?
         b.add(.Get, "/api/marks", 22)?
         b.add(.Post, "/api/marks", 23)?
+        b.add(.Get, "/api/def", 24)?
     }
 
     fn handle(mut req: http.Request) -> http.Response {
@@ -191,6 +192,10 @@ layer Viewer(home: str, state: str, prefs: str, web: str): http.App needs { std.
             21 => st.with { mut s => try_rule(mut s, root, param(req, "p"), req, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             22 => st.with { mut s => file_marks(mut s, root, param(req, "p"), req, state, false, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
             23 => st.with { mut s => file_marks(mut s, root, param(req, "p"), req, state, true, Rules.parse(std.sys.Fs.read_text(prefs) ?? "")) },
+            24 => if !stays_in(param(req, "p")) { refuse(404, "file not found") } else { st.with { mut s => {
+                if s.root != root { s.files = list_files(root, MAX_FILES); s.root = root.clone() }
+                http.Response.json(200, definitions(mut s.docs, root, s.files, param(req, "name"), param(req, "p"), as_source(req), Rules.parse(std.sys.Fs.read_text(prefs) ?? "")))
+            } } },
             _ => refuse(404, "not found"),
         }
         answer.with_header("X-Content-Type-Options", "nosniff").with_header("Cache-Control", "no-store")

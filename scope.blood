@@ -85,6 +85,11 @@ pub fn has_blocks(lang: Lang) -> bool { in_list(BLOCK_LANGS, lang.id) }
 priv fn Around.by_blocks(mut a: Around, d: Doc, x: Index, line: u64) {
     let at = d.starts[line]
     while at < d.line_end(line) && d.text.byte(at) <= ' ' { at += 1 }
+    a.enter(d, x, line, at)
+}
+
+/// The same for byte `at`, which is on line `line` or after it.
+pub fn Around.enter(mut a: Around, d: Doc, x: Index, line: u64, at: u64) {
     let blocks = x.outer(d.text, at)
     let known: u64 = 0
     while known < a.levels.len() && known < blocks.len() && a.levels[known].depth == blocks[known].start.to_u64() { known += 1 }
@@ -187,10 +192,15 @@ priv fn head_kind(id: str, text: str, kind: u8, top: bool, code: bool) -> Option
 priv fn web_member(text: str, member: bool) -> Option<Holds> {
     let own = after_notes(text, false)
     if web_function(own, member) is .Some(h) { return .Some(h) }
-    // One line may hold several members of an object.
+    let last = last_member(own)
+    if last.len() < own.len() { web_function(last, member) } else { .None }
+}
+
+/// One line may hold several members of an object.
+priv fn last_member(text: str) -> str {
     let comma: u64 = 0
-    for i in 0..own.len() { if own.byte(i) == ',' { comma = i + 1 } }
-    if comma > 0 { web_function(own[comma..].trim(), member) } else { .None }
+    for i in 0..text.len() { if text.byte(i) == ',' { comma = i + 1 } }
+    text[comma..].trim().clone()
 }
 
 /// `text` without the attributes before a declaration, and in C++ without `template <…>`.
@@ -230,31 +240,34 @@ priv fn type_word(text: str) -> bool {
 
 /// Whether `text` is a method or function of Java, C# or C, which have no word for it: a name, brackets, and nothing
 /// after them that a call or a value would have.
-priv fn is_method(text: str) -> bool {
+priv fn is_method(text: str) -> bool { method_name(text) is .Some(_) }
+
+/// The name of the method or function `text` is; an operator has an empty one.
+priv fn method_name(text: str) -> Option<str> {
     let first: u64 = 0
     while first < text.len() && is_letter(text.byte(first)) { first += 1 }
-    if text.starts_with("#") || in_list(CONTROL, text[0..first]) { return false }
+    if text.starts_with("#") || in_list(CONTROL, text[0..first]) { return .None }
     let from: u64 = 0
     loop {
-        let open = text.find_from("()", from) ?? return false
+        let open = text.find_from("()", from) ?? return .None
         let end = open
         while end > 0 && text.byte(end - 1) == ' ' { end -= 1 }
         let start = end
         while start > 0 && is_letter(text.byte(start - 1)) { start -= 1 }
         let before = text[0..start].clone()
         let sign = before.contains("operator")
-        if !sign && (before.contains("=") || before.contains("->")) { return false }
+        if !sign && (before.contains("=") || before.contains("->")) { return .None }
         let rest = text[open + 2..].trim().clone()
         let word: u64 = 0
         while word < rest.len() && is_letter(rest.byte(word)) { word += 1 }
         let ends = rest.len() == 0 || has(":&", rest.byte(0)) || (rest.starts_with("->") && start < end) || rest.starts_with("__") || in_list("const noexcept override final throws where volatile try throw", rest[0..word])
-        if ends && (sign || (start < end && !in_list(CONTROL, text[start..end]) && !(text.byte(start) >= '0' && text.byte(start) <= '9'))) { return true }
+        if ends && (sign || (start < end && !in_list(CONTROL, text[start..end]) && !(text.byte(start) >= '0' && text.byte(start) <= '9'))) { return .Some(if sign { "" } else { text[start..end].clone() }) }
         from = open + 2
     }
 }
 
-/// What the function or class `text` of JavaScript holds, when a method, a field or a variable gives it a name.
-priv fn web_function(text: str, member: bool) -> Option<Holds> {
+/// Where the name in `text` of JavaScript begins and ends, past the words before it; `a.b` is one name.
+priv fn web_name(text: str) -> (u64, u64) {
     let at: u64 = 0
     let n = text.len()
     loop {
@@ -270,6 +283,12 @@ priv fn web_function(text: str, member: bool) -> Option<Holds> {
     }
     let end = at
     if text[at..].starts_with("\"\"") || text[at..].starts_with("[]") { end = at + 2 } else { while end < n && (is_name(text.byte(end)) || has("#.", text.byte(end))) { end += 1 } }
+    (at, end)
+}
+
+/// What the function or class `text` of JavaScript holds, when a method, a field or a variable gives it a name.
+priv fn web_function(text: str, member: bool) -> Option<Holds> {
+    let (at, end) = web_name(text)
     // `a.b[c] = function () {`
     while text[end..].starts_with("[]") { end += 2 }
     if end == at || (!member && in_list(WEB_CONTROL, text[at..end])) || text[at..end] == "function" { return .None }

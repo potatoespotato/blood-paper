@@ -24,6 +24,7 @@ node --test web/route.test.mjs   # один файл фронта
 | Перенос | `wrap_tests.blood` |
 | Поиск, путь вне папки, `Host` | `search_tests.blood` |
 | Объявления вокруг совпадения | `scope_tests.blood` |
+| Переход к определению | `defs_tests.blood`, `web/def.test.mjs` |
 | Шаг по совпадениям и отметки в рядах | `near_tests.blood` |
 | Разворот JSON и JavaScript, два вида файла | `pretty_tests.blood`, `pretty_js_tests.blood` |
 | Последние папки, адрес страницы | `memory_tests.blood` |

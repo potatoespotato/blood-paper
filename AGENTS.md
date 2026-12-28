@@ -38,6 +38,7 @@ Run `blood guide` for syntax/laws, `blood guide std` for typed stdlib signatures
 | Фильтр строк, метки, цвет по выделению | `filter.blood`, `marks.blood`, `highlights.blood`, `web/filter.mjs`, `web/marks.mjs`, `web/tints.mjs` | `docs/specs/filter.md` |
 | Перенос строк | `wrap.blood`, `web/vlist.mjs` | `docs/specs/highlighting.md` |
 | Поиск, шаг по совпадениям | `search.blood`, `near.blood` | `docs/api.md` |
+| Переход к определению | `defs.blood`, `scope.blood`, `web/def.mjs` | `docs/decisions/0013-definitions-by-name.md` |
 | Объявления над фрагментом поиска | `scope.blood` | `docs/decisions/0011-scope-by-blocks.md` |
 | Разворот minified-файлов | `pretty.blood`, `pretty_js.blood` | `docs/specs/minified.md` |
 | Запуск, сон, последние папки | `wake.blood`, `memory.blood`, `scripts/install.sh` | `docs/specs/launch.md` |

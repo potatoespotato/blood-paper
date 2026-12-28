@@ -5,6 +5,7 @@ const MAX_COUNT = 999_999_999;
 const HELD = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
 const PLAIN = { j: 'down', k: 'up', n: 'next', c: 'tint', m: 'mark', f: 'filter' };
 const SHIFTED = { g: 'end', n: 'previous', c: 'untint' };
+const AFTER_G = { g: 'start', d: 'define' };
 const WITH_CTRL = { d: 'halfDown', u: 'halfUp' };
 
 /** The Latin letter of a key; in another alphabet it is told by the place of the key. */
@@ -34,7 +35,7 @@ export function motionReader() {
       count = Math.min(count * 10 + Number(event.key), MAX_COUNT);
       return { name: 'wait' };
     }
-    if (begun) return done(letter === 'g' && !event.shiftKey && 'start');
+    if (begun) return done(!event.shiftKey && AFTER_G[letter]);
     if (letter === 'g' && !event.shiftKey) { begun = true; return { name: 'wait' }; }
     // On a Russian keyboard this key types a dot.
     if (event.key === '/' || (event.code === 'Slash' && !event.shiftKey)) return done('find');

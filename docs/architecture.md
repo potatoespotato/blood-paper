@@ -32,6 +32,7 @@
 | `filter.blood` | отбор строк, их ряды и шаг по совпадениям среди них, см. `specs/filter.md` |
 | `marks.blood` | метки строк и их файл |
 | `scope.blood` | объявления вокруг строки: по индексу блоков, без него — по отступам |
+| `defs.blood` | где объявлено имя: слово объявления перед ним или блок после него |
 | `near.blood` | соседнее совпадение и отметки совпадений в показанных рядах |
 | `pretty.blood`, `pretty_js.blood` | разворот minified JSON и JavaScript, см. `specs/minified.md` |
 | `markdown.blood` | Markdown → HTML порциями, код и схемы внутри |
@@ -61,6 +62,7 @@
 | `search.mjs` | форма поиска и фрагменты |
 | `tree.mjs`, `folders.mjs` | файлы проекта; выбор папки |
 | `motions.mjs`, `goto.mjs` | разбор клавиш движения; окно «Строка» |
+| `def.mjs` | переход к определению и список мест |
 | `preact.mjs` | Preact, signals и htm; пишет `scripts/vendor.sh`, не править |
 
 Интерфейс — компоненты Preact. Схемы, список строк и готовый Markdown рисуют себя сами, `view.mjs` ставит их в страницу.

@@ -734,6 +734,32 @@ pub fn Index.outer(x: Index, text: str, at: u64) -> Vec<Region> {
     out
 }
 
+/// The brace that opens next after `at` in the same statement, not in brackets of its own. `at` is in code.
+pub fn Index.block_after(x: Index, text: str, at: u64) -> Option<u64> {
+    let s: [u8] = text
+    let k = x.walk(s, at)
+    let depth: u64 = 0
+    let done = at
+    loop {
+        let e = k.step(x.rules, s)
+        if e.from >= at {
+            if depth == 0 { for i in done..std.num.min(e.from, s.len()) { if s[i] == ';' { return .None } } }
+            if e.kind == END || e.from > at + MAX_HEAD { return .None }
+            if e.kind == BRACE && depth == 0 { return .Some(e.from) }
+            if e.kind == CLOSE { if depth == 0 { return .None }; depth -= 1 }
+            if e.kind <= PAREN { depth += 1 }
+            done = k.at
+        }
+        if e.kind == END { return .None }
+        if e.kind <= PAREN { k.opens.push(Open { at: e.from.to_u32(), block: 0, indent: 0, kind: e.kind }) }
+        if e.kind == CLOSE {
+            let last = k.opens.len()
+            k.closed = if last > 0 { k.opens[last - 1].at } else { NOWHERE }
+            if last > 0 { k.opens.truncate(last - 1) }
+        }
+    }
+}
+
 /// A line of the text before a bracket, from byte `at`. What stands in brackets is left out of `text`, a string is `""`.
 pub struct HeadLine { pub at: u64, pub text: str }
 

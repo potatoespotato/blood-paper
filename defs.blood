@@ -1,0 +1,242 @@
+/// Finds where a name is declared, by the text alone: every place that declares it is given, and the user chooses.
+/// Types and imports are not looked at. See docs/decisions/0013-definitions-by-name.md.
+namespace paper
+
+const MAX_PLACES: u64 = 100
+const MAX_NAME: u64 = 200
+const WEB_LANGS: str = "javascript typescript jsx tsx"
+/// These have a scope around a line but no declarations of their own names here: `impl A` is not where A is declared.
+const REOPENS: str = "impl extension test"
+/// One of these may follow another: `enum class A`, `class func a`.
+const KINDS: str = "class struct func fun interface enum"
+
+/// A place that declares the name: a line, from 0, and the line as HTML.
+@derive(std.Json)
+pub struct Place { pub path: str, pub line: u64, pub html: str }
+
+/// `partial`: the time or the limit ran out before all files were read.
+@derive(std.Json)
+pub struct Places { pub places: Vec<Place>, pub partial: bool }
+
+/// The places in `paths` that declare `name`, those nearest to the file `from` first. `source` tells that `from` is
+/// shown as it is in the file.
+pub fn definitions(mut docs: Vec<Doc>, root: str, paths: Vec<str>, name: str, from: str, source: bool, rules: Rules) -> Places needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let found = Places { places: [], partial: false }
+    if !is_plain_name(name) { return found }
+    let deadline = std.sys.Clock.now() + BUDGET_NS
+    let near = by_nearness(paths, from, rules)
+    let q = Query { needle: name.clone(), case_sensitive: true, word: true }
+    let at: u64 = 0
+    let size = PORTION
+    while at < near.len() && !found.partial {
+        let end = std.num.min(at + size, near.len())
+        for path in pick(root, near, at, end, q, deadline) {
+            if found.places.len() >= MAX_PLACES || std.sys.Clock.now() > deadline { found.partial = true; break }
+            try { places_in(mut found, mut docs, root, path, name, source && path == from, rules, deadline)? } catch { OpenError.Missing | OpenError.TooBig | OpenError.Binary => continue }
+        }
+        if std.sys.Clock.now() > deadline { found.partial = true }
+        at = end
+        size *= 2
+    }
+    found
+}
+
+/// Whether `name` may be a name in code.
+priv fn is_plain_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > MAX_NAME || is_digit(name.byte(0)) { return false }
+    for i in 0..name.len() { if !is_word(name.byte(i)) && name.byte(i) != '$' { return false } }
+    true
+}
+
+/// Languages whose files use the names of each other.
+priv fn family(id: str) -> str { if in_list(WEB_LANGS, id) { "javascript" } else { id.clone() } }
+
+priv fn folder_of(path: str) -> str { path[0..path.len() - base_name(path).len()].clone() }
+
+/// The files that may declare something: `from`, those next to it, those of its language, the others.
+pub fn by_nearness(paths: Vec<str>, from: str, rules: Rules) -> Vec<str> {
+    let own = family(rules.lang(from).id)
+    let folder = folder_of(from)
+    // To tell the language takes longer than to look at the name, and a project has few extensions.
+    let known: Map<str, str> = Map.new()
+    let ranks: Vec<Vec<str>> = [[], [], [], []]
+    for path in paths {
+        let ext = ext_of(path)
+        let key = if ext.len() > 0 { ext } else { base_name(path) }
+        let id = known.get(key) ?? rules.lang(path).id.clone()
+        let _ = known.put(key, id.clone())
+        if !in_list(SCOPED_LANGS, id) { continue }
+        let same = family(id) == own
+        let rank: u64 = if path == from { 0 } else if same && folder_of(path) == folder { 1 } else if same { 2 } else { 3 }
+        ranks[rank].push(path.clone())
+    }
+    let out: Vec<str> = []
+    for rank in move ranks { for path in move rank { out.push(move path) } }
+    out
+}
+
+priv fn places_in(mut found: Places, mut docs: Vec<Doc>, root: str, path: str, name: str, source: bool, rules: Rules, deadline: u64) needs { std.sys.Fs, std.sys.Clock } fails { OpenError } {
+    let PlainFile { full, stat } = plain_file(std.path.join(root, path))?
+    if docs.any({ d => d.path == full }) {
+        if open_at(docs, locate(root, path, rules, source)?) is .Some(i) {
+            add_places(mut found, mut docs[i], path, name, deadline)
+            return
+        }
+    }
+    let d = Doc.view(full, "", rules.lang(path), rules.own, read_text(full, stat.len)?, source, MAX_FILE)
+    d.rules = rules.marks.clone()
+    add_places(mut found, mut d, path, name, deadline)
+}
+
+priv fn add_places(mut found: Places, mut d: Doc, path: str, name: str, deadline: u64) needs { std.sys.Clock } {
+    let lines = declared_on(mut d, name, MAX_PLACES - found.places.len(), deadline)
+    d.effort = EFFORT
+    for line in lines {
+        let lx = d.state_at(line)
+        found.places.push(Place { path: path.clone(), line, html: d.row(line, mut lx, []) })
+    }
+    if found.places.len() >= MAX_PLACES || std.sys.Clock.now() > deadline { found.partial = true }
+}
+
+/// The lines of `d` that declare `name`, up to `limit` of them.
+pub fn declared_on(mut d: Doc, name: str, limit: u64, deadline: u64) -> Vec<u64> needs { std.sys.Clock } {
+    let out: Vec<u64> = []
+    if !in_list(SCOPED_LANGS, d.lang.id) { return out }
+    let around = Around {}
+    // A value of Python is declared where it is set first; a block has one name.
+    let set = false
+    let block: Option<u64> = .None
+    let seen: u64 = 0
+    for at in matches(d.text, Query { needle: name.clone(), case_sensitive: true, word: true }, d.text.len()) {
+        if out.len() >= limit { break }
+        seen += 1
+        if seen % 1024 == 0 && std.sys.Clock.now() > deadline { break }
+        let line = line_of(d, at)
+        // The rest of a long line is not shown.
+        if at - d.starts[line] >= MAX_SHOWN || (out.len() > 0 && out[out.len() - 1] == line) { continue }
+        let end = at + name.len()
+        if named_by_word(d, line, at, name) {
+            if !in_literal(mut d, line, at) { out.push(line) }
+        } else if d.lang.id == "python" && at == d.starts[line] && !set && is_set(d, line, end) {
+            if !in_literal(mut d, line, at) { set = true; out.push(line) }
+        } else if may_have_block(d, at, end) && !in_literal(mut d, line, at) && d.index.len() > 0 && d.index[0].whole {
+            let .Some(p) = d.index[0].block_after(d.text, end) else { continue }
+            if block is .Some(b) { if b == p { continue } }
+            if names_block(d, d.index[0], mut around, line, p, name) { block = .Some(p); out.push(line) }
+        }
+    }
+    out
+}
+
+/// Whether byte `at` is in a string or a comment.
+priv fn in_literal(mut d: Doc, line: u64, at: u64) -> bool {
+    if d.has_index() && d.index.len() > 0 {
+        let kind = d.index[0].spot(d.text, at).kind
+        return kind >= QUOTE && kind <= RAW
+    }
+    let lx = d.state_at(line)
+    d.prepare()
+    in_text(lx, d.grammar[0])
+}
+
+/// Whether the name at `at` follows a word that declares, as in `pub fn name`.
+priv fn named_by_word(d: Doc, line: u64, at: u64, name: str) -> bool {
+    let from = d.starts[line]
+    while from < at && d.text.byte(from) <= ' ' { from += 1 }
+    if from == at { return false }
+    let id = d.lang.id.clone()
+    let all = d.text[from..d.text.floor_char_boundary(std.num.min(d.starts[line] + MAX_SHOWN, d.line_end(line)))].clone()
+    let text = after_notes(all, id == "c")
+    // The name may stand in what was left out.
+    if at < from + (all.len() - text.len()) { return false }
+    let goal = at - from - (all.len() - text.len())
+    let start: u64 = 0
+    if declared(text, from == d.starts[line]) is .Some(w) {
+        let (word, next) = w
+        if in_list(REOPENS, word) || (in_list(TOP_WORDS, word) && in_list("c csharp", id)) { return false }
+        start = next
+    } else {
+        if id != "typespec" || !spec_declares(text) { return false }
+        start = (text.find_from(" ", if text.starts_with("internal ") { 9 } else { 0 }) ?? return false) + 1
+    }
+    if start > goal { return false }
+    if id == "go" && text[start..].starts_with("(") { start = (text.find_from(")", start) ?? return false) + 1 }
+    // Kotlin has types before a name, JavaScript a star.
+    if text[start..].starts_with("<") { start += past_types(text[start..]) }
+    loop {
+        while start < text.len() && has(" *`", text.byte(start)) { start += 1 }
+        let end = start
+        while end < text.len() && (is_name(text.byte(end)) || text.byte(end) >= 128) { end += 1 }
+        if end == start || start > goal { return false }
+        if start == goal {
+            // `struct A a;` of C only uses the name.
+            return end - start == name.len() && !goes_on(text, end) && (id != "c" || opens(d, from + (all.len() - text.len()) + end))
+        }
+        if in_list(KINDS, text[start..end]) && end < text.len() && text.byte(end) == ' ' { start = end; continue }
+        // The type or module a name belongs to: `Query.none`, `List<T>.first`, `M:run`.
+        if text[end..].starts_with("<") { end += past_types(text[end..]) }
+        if !goes_on(text, end) { return false }
+        start = end + 1
+    }
+}
+
+/// Whether a name goes on after a dot or, in Lua, a colon.
+priv fn goes_on(text: str, end: u64) -> bool {
+    end + 1 < text.len() && has(".:", text.byte(end)) && is_name(text.byte(end + 1))
+}
+
+/// Whether what follows the name of a type of C is its body, or the types it extends.
+priv fn opens(d: Doc, at: u64) -> bool {
+    let i = at
+    while i < d.text.len() && d.text.byte(i) <= ' ' { i += 1 }
+    if d.text[i..std.num.min(d.text.floor_char_boundary(i + 6), d.text.len())].starts_with("final ") { return true }
+    i < d.text.len() && (d.text.byte(i) == '{' || (d.text.byte(i) == ':' && !d.text[i..d.text.floor_char_boundary(std.num.min(i + 2, d.text.len()))].starts_with("::")))
+}
+
+/// Whether Python sets the name that ends at `end`: `A = 1` or `A: int = 1`.
+priv fn is_set(d: Doc, line: u64, end: u64) -> bool {
+    let rest = d.text[end..d.text.floor_char_boundary(std.num.min(end + MAX_SHOWN, d.line_end(line)))].trim().clone()
+    if rest.starts_with(":") { return rest.contains("=") }
+    rest.starts_with("=") && !rest.starts_with("==")
+}
+
+/// Whether the name `at..end` may be that of a block without a word that declares it. Most names are not, and this is quick.
+priv fn may_have_block(d: Doc, at: u64, end: u64) -> bool {
+    let web = in_list(WEB_LANGS, d.lang.id)
+    if !web && !in_list(TYPED_LANGS, d.lang.id) { return false }
+    let i = end
+    while i < d.text.len() && d.text.byte(i) <= ' ' { i += 1 }
+    if i >= d.text.len() { return false }
+    let next = d.text.byte(i)
+    if !web { return next == '(' && !(at > 0 && has("@.", d.text.byte(at - 1))) }
+    // A dot before the name is a call, unless a value is given to it.
+    has("(<=:?!", next) && (next == '=' || at == 0 || d.text.byte(at - 1) != '.')
+}
+
+/// Whether `name` on line `line` is that of the block that opens at `p`.
+priv fn names_block(d: Doc, x: Index, mut around: Around, line: u64, p: u64, name: str) -> bool {
+    around.enter(d, x, line, p + 1)
+    let n = around.levels.len()
+    if n == 0 || around.levels[n - 1].depth != p || !around.levels[n - 1].head || around.levels[n - 1].line > line { return false }
+    let from: u64 = if n > 1 { around.levels[n - 2].depth + 1 } else { 0 }
+    let member = n > 1 && around.levels[n - 2].head && around.levels[n - 2].holds == .Members
+    let lines = x.head(d.text, from, p)
+    let k: u64 = 0
+    while k < lines.len() && (lines[k].text.trim().len() == 0 || line_of(d, lines[k].at) != around.levels[n - 1].line) { k += 1 }
+    if k == lines.len() { return false }
+    if !in_list(WEB_LANGS, d.lang.id) { return (method_name(after_notes(lines[k].text.trim(), d.lang.id == "c")) ?? "") == name }
+    let text = ""
+    for i in k..lines.len() { text = "$text ${lines[i].text.trim()}" }
+    let own = after_notes(text.trim(), false)
+    if web_function(own, member) is .Some(_) { return web_named(own, name) }
+    let last = last_member(own)
+    web_function(last, member) is .Some(_) && web_named(last, name)
+}
+
+/// Whether the name in `text` of JavaScript is `name`, or ends with it after a dot.
+priv fn web_named(text: str, name: str) -> bool {
+    let (at, end) = web_name(text)
+    let whole = text[at..end].clone()
+    if text[end..].starts_with("[]") { return false }
+    whole == name || whole == "#$name" || whole.ends_with(".$name")
+}

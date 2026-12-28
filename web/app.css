@@ -272,6 +272,9 @@ html[data-width="full"] .vlist { max-width: none; border: 0; }
 .pick-foot.hint { padding: 0 16px; line-height: 44px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pick-list > .pick { display: flex; gap: 16px; font-size: inherit; }
 .pick > :first-child { flex: none; min-width: 14ch; }
+.pick-dialog:has(.place) { width: min(900px, 94vw); }
+.place > code { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 13px; }
+.place > .hint { flex: 1 1 0; min-width: 8ch; text-align: right; }
 .pick > .hint { overflow: hidden; text-overflow: ellipsis; }
 .status .btn { padding: 0 8px; }
 .own-words { display: grid; gap: 6px; }

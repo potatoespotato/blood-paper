@@ -90,6 +90,8 @@ In code and logs:
 |---|---|
 | `f` | show only the lines you need; once more for the whole file |
 | `c`, `C` | color all places of the selected text; remove all colors |
+| `Ctrl` + click on a name | go to where it is declared; a list when there are several places |
+| `gd` | the same for the selected name |
 | `m` or a click on a line number | set or remove a mark |
 | `F2`, `Shift+F2` | next and previous mark |
 

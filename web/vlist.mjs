@@ -32,6 +32,21 @@ function boxAt(el, at) {
   return null;
 }
 
+/** The character of a row's text that a click hit, and that text; null for a click beside it. */
+function hitIn(row, { target, clientX, clientY }) {
+  // The first is the standard; older browsers have only the second.
+  const caret = document.caretPositionFromPoint?.(clientX, clientY);
+  const range = caret ? null : document.caretRangeFromPoint?.(clientX, clientY);
+  const node = caret?.offsetNode ?? range?.startContainer;
+  const text = row.lastElementChild;
+  // Beside the text the nearest character would be given.
+  if (!node || !text.contains(target) || !text.contains(node)) return null;
+  const before = document.createRange();
+  before.selectNodeContents(text);
+  before.setEnd(node, caret?.offset ?? range.startOffset);
+  return { text: text.textContent, at: before.toString().length };
+}
+
 /** The selected text; the rows of a wrapped line are joined again. Null leaves the copy to the browser. */
 export function copiedText(selection) {
   if (!selection?.rangeCount || selection.isCollapsed) return null;
@@ -49,9 +64,10 @@ export class VirtualList {
    * With `wrap`, a long line takes several rows, and the pages tell which line each row belongs to.
    * @param load (from, count) => Promise<{rev, rows, nums, cont}>, counted in rows
    * @param onNumber called with the line, from 0, whose number was clicked
+   * @param onPick called with a line, from 0, the text of the row and the character in it that was clicked with Ctrl or Cmd
    * @param onStale called when the server answers with another revision of the file
    */
-  constructor(host, { lines, rows, kept, filter, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove, onNumber }) {
+  constructor(host, { lines, rows, kept, filter, line, wrap, width, lang, rev, rowHeight, load, onStale, onMove, onNumber, onPick }) {
     Object.assign(this, { rows, kept, wrap, rev, rowHeight, load, onStale, onMove });
     /** Whether rows are only some of the lines, so that the pages tell their numbers. */
     this.picked = Boolean(filter);
@@ -93,9 +109,13 @@ export class VirtualList {
       event.clipboardData.setData('text/plain', text);
       event.preventDefault();
     });
-    this.el.addEventListener('click', ({ target }) => {
-      const line = target.closest?.('.ln') && this.lineAt(target);
-      if (line !== undefined && line !== null) onNumber?.(line);
+    this.el.addEventListener('click', (event) => {
+      const { target } = event;
+      const line = this.lineAt(target);
+      if (line === undefined) return;
+      if (target.closest('.ln')) { onNumber?.(line); return; }
+      const hit = (event.ctrlKey || event.metaKey) && hitIn(target.closest('.row'), event);
+      if (hit) onPick?.(line, hit.text, hit.at);
     });
     this.observer = new ResizeObserver(() => this.resized());
     this.observer.observe(this.el);

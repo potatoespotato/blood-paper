@@ -8,6 +8,7 @@ import { Hits, asked, focusSearch } from './search.mjs';
 import { listen } from './events.mjs';
 import { pullMargins } from './drag.mjs';
 import { VirtualList, copiedText } from './vlist.mjs';
+import { define, isName, nameAt } from './def.mjs';
 import { startFilter, toggleFilter, usesMarks } from './filter.mjs';
 import { loadMarks, marks, marksInSight, marksSaved, nextMark, toggleMark } from './marks.mjs';
 import { clearTints, tints, tintParam, toggleTint } from './tints.mjs';
@@ -143,6 +144,7 @@ function showCode(info, row, mark = -1, exact = true) {
   list = new VirtualList(content, {
     ...info, lang: info.lang || 'text', rowHeight: rowHeight.value,
     onNumber: markLine,
+    onPick: (line, text, at) => { const name = nameAt(text, at); if (name) openDefinition(name, line); },
     load: (from, count) => ask('/api/lines', { p: info.path, from, count, wrap: info.wrap, ...asSource(info.source), ...asFilter(info.filter), ...asParams(sought), ...tintParam() }),
     onStale: () => reload(),
     onMove: (at) => {
@@ -331,6 +333,34 @@ export function stepMark(back) {
   else goToLine(line + 1);
 }
 
+/** Opens the place where `name`, seen on line `line`, is declared. Going back returns to that line. */
+async function openDefinition(name, line) {
+  const mine = turn;
+  const { path, info: { source } } = shown.value;
+  try {
+    await define(name, line, {
+      say,
+      current: () => mine === turn && list !== null,
+      land: (to) => {
+        // The history may stand at this very line while the text was scrolled away.
+        if (place.value.l === to && !place.value.filter) goToLine(to + 1);
+        else go({ p: path, l: to, ...asSource(source) });
+      },
+    });
+  } catch (error) {
+    if (mine === turn) status.value = error.message;
+  }
+}
+
+/** The same for the selected name. */
+function defineSelection() {
+  const selection = getSelection();
+  const name = (copiedText(selection) ?? selection.toString()).trim();
+  const line = isName(name) ? list.lineAt(selection.getRangeAt(0).startContainer) : undefined;
+  if (line === undefined) say(t('Select a name first, for example with a double click'));
+  else openDefinition(name, line);
+}
+
 /** Gives all places of the selected text a color, or takes it away. */
 function tintSelection() {
   const text = copiedText(getSelection()) ?? getSelection().toString();
@@ -355,6 +385,7 @@ export function motionAct({ name, count }) {
     case 'find': return list && (() => focusSearch(true));
     case 'next': return list && (() => stepMatch(false));
     case 'previous': return list && (() => stepMatch(true));
+    case 'define': return list && defineSelection;
     case 'tint': return list && tintSelection;
     case 'untint': return list && clearTints;
     case 'mark': return list && markHere;
