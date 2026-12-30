@@ -20,7 +20,7 @@ pub fn is_handed(count: str, owner: str, pid: u32) -> bool { count == "1" && own
 
 /// Whether a paper server answers on `port`. One that sleeps wakes up to do so.
 priv fn answers(port: u64) -> bool needs { std.sys.Host } {
-    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+    provide { http.DnsLookup, tls.Disabled, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
         let req = http.ClientRequest.get("http://127.0.0.1:$port/api/who").with_timeout(http.ClientTimeout { total_ms: 2_000 })
         try { (std.bytes.to_str(http.Client.execute(req)?.body) ?? "") == WHO } catch { http.ClientError.Request { .. } | http.ClientError.Response { .. } => false }
     }

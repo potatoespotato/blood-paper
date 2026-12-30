@@ -42,7 +42,7 @@ These are some of the types. The full list is in [docs/specs/diagrams.md](docs/s
 
 ## Building
 
-You need Blood 0.0.22 in `~/.blood/bin`, Python 3 and `just`. The frontend tests need Node.js.
+You need Blood 0.0.27 in `~/.blood/bin`, Python 3 and `just`. The frontend tests need Node.js.
 
 ```bash
 just build                # build ./paper

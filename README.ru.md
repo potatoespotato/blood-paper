@@ -42,7 +42,7 @@ Markdown с оглавлением, схемой и кодом:
 
 ## Сборка
 
-Нужны Blood 0.0.22 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
+Нужны Blood 0.0.27 в `~/.blood/bin`, Python 3 и `just`. Для тестов фронта нужен Node.js.
 
 ```bash
 just build                # собрать ./paper

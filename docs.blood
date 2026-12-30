@@ -310,13 +310,14 @@ pub fn open_doc(mut docs: Vec<Doc>, root: str, rel: str, rules: Rules, source: b
 
 /// Files under `root` that Git does not ignore, relative to it.
 pub fn list_files(root: str, limit: u64) -> Vec<str> needs { std.sys.Fs } {
-    let opts = walk.Options.new([root.clone()])
+    let opts = walk.Options.from_strs([root.clone()])
     opts.gitignore = .Always
-    let w = walk.Walk.new(opts)
+    let w = walk.Walk.new(move opts)
     let out: Vec<str> = []
     while out.len() < limit {
         let .Some(e) = w.next() else { break }
-        if e.kind == std.sys.FileKind.File && !e.rel.contains("node_modules/") { out.push(e.rel.clone()) }
+        let rel = e.rel.to_str_lossy()
+        if e.kind == std.sys.FileKind.File && !rel.contains("node_modules/") { out.push(move rel) }
     }
     out
 }

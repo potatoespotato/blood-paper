@@ -10,7 +10,7 @@
 
 ## Состав
 
-- Сервер: Blood 0.0.22; пакеты `http`, `md`, `regex`, `syntax`, `walk`.
+- Сервер: Blood 0.0.27; пакеты `http`, `md`, `regex`, `syntax`, `tls`, `walk`.
 - Фронт: ES-модули без сборки. Preact, signals и htm лежат одним файлом `web/preact.mjs`, его пишет `scripts/vendor.sh`.
 - Из старого `paper-md` берутся только стили, темы и настройки оформления.
 

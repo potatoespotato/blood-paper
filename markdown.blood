@@ -9,7 +9,7 @@ pub fn render_md(text: str, own: Vec<OwnWord>) -> Vec<str> {
     let r = md.Renderer.html(md.Options.plain())
     let parts: Vec<str> = []
     let known = Fences { labels: [], grammars: [], own: own.clone() }
-    let out = md.Out.new(0)
+    let out = Vec.with_capacity<u8>(0)
     // The first pass only collects link definitions; without it one early reference would hold back the rest.
     let point = md.begin_index(mut r)
     let at: u64 = 0
